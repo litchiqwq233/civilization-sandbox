@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="原初之境 AI文明演化沙盒原型">
+  <title>原初之境 · 文明演化沙盒</title>
+  <link rel="stylesheet" href="style.css?v=map-axis-20261003">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-lockup">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div>
+          <div class="brand-name">原初之境</div>
+          <div class="brand-subtitle">AI 文明演化沙盒</div>
+        </div>
+      </div>
+      <div class="world-identity">
+        <span class="status-dot"></span>
+        <span id="worldStatus">编辑中</span>
+        <span class="divider"></span>
+        <strong id="worldNameDisplay">晨雾大陆</strong>
+      </div>
+      <div class="top-actions">
+        <button class="icon-button" id="saveWorldBtn" title="导出可阅读、可导入的世界存档" aria-label="导出世界存档">↓</button>
+        <button class="icon-button" id="importWorldBtn" title="导入世界存档" aria-label="导入世界存档">↑</button>
+        <input id="importWorldInput" class="archive-file-input" type="file" accept=".html,.json,text/html,application/json" aria-label="选择世界存档">
+        <button class="icon-button" id="resetWorldBtn" title="重置世界" aria-label="重置世界">↺</button>
+        <button class="ghost-button simulation-mode-button" id="simulationModeBtn" title="切换演化推进模式">自动模式</button>
+        <button class="primary-button" id="runWorldBtn"><span class="play-icon">▶</span>开始演化</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="left-rail panel">
+        <div class="panel-heading">
+          <div>
+            <div class="eyebrow">WORLD BUILDER</div>
+            <h1>世界塑造者</h1>
+          </div>
+          <span class="step-badge">01</span>
+        </div>
+
+        <section class="section-block compact-block">
+          <label for="worldNameInput">世界名称</label>
+          <input id="worldNameInput" type="text" value="晨雾大陆" maxlength="24">
+        </section>
+
+        <section class="section-block">
+          <div class="section-label-row"><span class="section-title">地形工具</span><span id="activeToolLabel" class="field-hint">平原</span></div>
+          <div class="terrain-tools" id="terrainTools">
+            <button class="terrain-tool selected" data-terrain="plains" title="平原"><span class="terrain-swatch plains"></span><span>平原</span><b>P</b></button>
+            <button class="terrain-tool" data-terrain="water" title="水域"><span class="terrain-swatch water"></span><span>水域</span><b>W</b></button>
+            <button class="terrain-tool" data-terrain="forest" title="森林"><span class="terrain-swatch forest"></span><span>森林</span><b>F</b></button>
+            <button class="terrain-tool" data-terrain="mountain" title="山地"><span class="terrain-swatch mountain"></span><span>山地</span><b>M</b></button>
+            <button class="terrain-tool" data-terrain="desert" title="荒漠"><span class="terrain-swatch desert"></span><span>荒漠</span><b>D</b></button>
+            <button class="terrain-tool" data-terrain="shrub" title="灌木"><span class="terrain-swatch shrub"></span><span>灌木</span><b>S</b></button>
+            <button class="terrain-tool" data-terrain="coal" title="煤炭"><span class="terrain-swatch coal"></span><span>煤炭</span><b>C</b></button>
+          </div>
+          <p class="helper-copy">点击或拖动地图格子进行绘制。灌木有成熟、采摘后、生长中三态：只有成熟灌木能采到野果，采摘后第 5 天恢复成熟；煤炭可作为后续文明升级的资源。</p>
+        </section>
+
+        <section class="section-block knowledge-panel" aria-labelledby="knowledgePanelTitle">
+          <div class="section-label-row"><span class="section-title" id="knowledgePanelTitle">信息显示栏</span><span class="field-hint">原灵知识</span></div>
+          <details class="knowledge-group" open>
+            <summary>天生知道的信息</summary>
+            <ul id="innateKnowledgeList" class="knowledge-list"></ul>
+          </details>
+          <details class="knowledge-group" open>
+            <summary>未知信息 · 已知原灵</summary>
+            <ul id="unknownKnowledgeList" class="knowledge-list"></ul>
+          </details>
+        </section>
+
+        <div class="rail-footer"><span class="mini-pulse"></span><span id="archiveStatus">世界状态自动保存为本地存档</span></div>
+      </aside>
+
+      <section class="map-stage">
+        <div class="stage-toolbar">
+          <div class="stage-title"><span class="live-kicker">LIVE MAP</span><h2>地形编辑器</h2><span class="map-size">26 × 16 格局</span></div>
+          <div class="stage-controls">
+            <button class="ghost-button hidden" id="nextDayBtn">进入下一天</button>
+            <button class="ghost-button" id="moveAgentBtn">◎ 调整原灵位置</button>
+            <button class="ghost-button" id="randomizeBtn">✦ 随机生成</button>
+            <button class="ghost-button" id="clearMapBtn">清空地图</button>
+          </div>
+        </div>
+        <div class="map-card">
+          <div class="map-overlay top-left"><span class="map-marker"></span><span>坐标从 0 起算</span></div>
+          <div class="map-overlay top-right"><span id="mapTileCount">198</span> 个地形单元</div>
+          <div class="map-coordinate-frame" aria-label="地图坐标轴">
+            <div class="map-axis-corner"></div>
+            <div class="map-axis x-axis" id="mapXAxis" aria-hidden="true"></div>
+            <div class="map-axis y-axis" id="mapYAxis" aria-hidden="true"></div>
+            <div id="worldMap" class="world-map" role="grid" aria-label="世界地形地图"></div>
+          </div>
+          <div class="placement-hint hidden" id="placementHint">先在右侧选择一个原灵，再点击地图格设置位置</div>
+          <div class="map-legend">
+            <span><i class="legend-dot plains"></i>可居住地</span>
+            <span><i class="legend-dot water"></i>水源</span>
+            <span><i class="legend-dot shrub ripe"></i>成熟灌木</span>
+            <span><i class="legend-dot shrub growing"></i>生长中灌木</span>
+            <span><i class="legend-dot shrub picked"></i>采摘后灌木</span>
+            <span><i class="legend-dot coal"></i>煤炭</span>
+            <span><i class="legend-dot beast"></i>野兽</span>
+            <span><i class="legend-dot footprint"></i>近 5 日足迹</span>
+            <span><i class="legend-dot agent"></i>原灵</span>
+          </div>
+        </div>
+        <div class="beast-roster" id="beastRoster" aria-live="polite"></div>
+        <div class="insight-strip">
+          <div class="insight-icon">✦</div>
+          <div><strong>塑造一个会回应的世界</strong><span>地形不是背景，它会改变资源流动、迁徙路径与文明走向。</span></div>
+          <button class="text-button" id="focusMapBtn">查看地图洞察 →</button>
+        </div>
+        <section class="event-dock">
+          <div class="dock-title"><span class="live-dot"></span><strong>文明事件流</strong><span id="simClock">等待演化启动</span></div>
+          <div class="event-timeline" id="eventTimeline">
+            <div class="timeline-event active"><span class="event-time">现在</span><span class="event-marker"></span><div><strong>世界已准备就绪</strong><p>先编辑地图，再让原灵进入晨雾大陆。</p></div></div>
+            <div class="timeline-event"><span class="event-time">—</span><span class="event-marker"></span><div><strong>等待第一个文明跃迁</strong><p>语言、协作或冲突将在这里被记录。</p></div></div>
+          </div>
+        </section>
+      </section>
+
+      <aside class="right-rail">
+        <section class="panel agents-panel">
+          <div class="panel-heading right-heading">
+            <div><div class="eyebrow">AGENTS</div><h2>原灵群落</h2></div>
+            <span class="count-badge" id="agentCount">10</span>
+          </div>
+          <div class="agent-list" id="agentList"></div>
+          <details class="agent-memory">
+            <summary id="agentMemoryHeading">林 · 私有经历</summary>
+            <div class="memory-toolbar" role="group" aria-label="记忆排序">
+              <button type="button" class="memory-sort-button selected" data-memory-sort="recent" aria-pressed="true">最近</button>
+              <button type="button" class="memory-sort-button" data-memory-sort="important" aria-pressed="false">最重要</button>
+              <button type="button" class="memory-sort-button" data-memory-scope="thought" aria-pressed="false" disabled>本轮使用 (0)</button>
+              <span id="memoryRetrievalStatus" aria-live="polite">记忆检索：等待模型请求</span>
+            </div>
+            <div id="agentMemoryContent"></div>
+          </details>
+          <details class="follow-relations" open>
+            <summary>跟随关系</summary>
+            <div id="followRelationsContent"></div>
+          </details>
+          <button class="add-agent-button" id="addAgentBtn"><span>＋</span> 添加原灵</button>
+        </section>
+
+        <section class="panel connection-panel">
+          <div class="panel-heading right-heading">
+            <div><div class="eyebrow">MODEL BRIDGE</div><h2>大模型窗口</h2></div>
+            <span class="connection-state" id="connectionState"><i></i>未连接</span>
+          </div>
+          <p class="panel-description">为原灵接入模型，生成可展示的一两句决策说明。API Key 只发送到本地代理。</p>
+          <div class="connection-fields">
+            <label>服务商<select id="providerSelect"><option>OpenAI 兼容接口</option><option>本地 Ollama</option><option>千问兼容接口</option><option>Azure OpenAI</option><option>自定义端点</option></select></label>
+            <label>模型名称<input id="modelInput" type="text" value="deepseek-v4.1-flash" placeholder="填写服务商控制台提供的精确模型名称"></label>
+            <label>向量模型（可选）<input id="embeddingModelInput" type="text" placeholder="text-embedding-v3 / bge-m3 等"><small>用于语义记忆检索；复用上方 API Key，需服务商支持。</small></label>
+            <label>Endpoint<input id="endpointInput" type="text" value="https://maas.qianwenaiapi.com/compatible-mode/v1"></label>
+            <label>API Key<input id="apiKeyInput" type="password" placeholder="sk-...（仅本次会话使用）"></label>
+          </div>
+          <div class="model-pool-editor">
+            <div class="model-pool-header"><span>备用模型</span><button class="secondary-button" id="addModelBtn" type="button">添加备用模型</button></div>
+            <div id="modelPoolList"></div>
+            <p class="model-pool-hint">多个模型会随机均衡分配给原灵；某个模型请求失败时会自动切换到其他可用模型。备用模型的密钥仅保存在当前页面会话中。</p>
+          </div>
+          <div class="bridge-actions"><button class="secondary-button" id="testConnectionBtn">测试真实连接</button><button class="secondary-button" id="refreshThoughtsBtn">刷新原灵想法</button><span id="connectionHint">当前为演示模式</span></div>
+          <div class="prompt-preview"><div class="prompt-header"><span>公开决策说明提示词</span><button id="copyPromptBtn" title="复制提示词">□</button></div><code id="promptPreview">你是「林」——一个谨慎的采集者。请根据眼前的资源、关系与记忆，用一两句话说明下一步行动和理由，不要输出隐藏的分析步骤。</code></div>
+        </section>
+        <details class="panel model-debug-panel" id="modelDebugPanel">
+          <summary><span>模型思考记录</span><small>展开查看模型返回的思考文本</small></summary>
+          <div class="debug-toolbar"><button class="secondary-button" id="clearDebugBtn" type="button">清空记录</button></div>
+          <div id="modelDebugContent"></div>
+        </details>
+      </aside>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="agentModal" aria-hidden="true">
+    <form class="agent-modal" id="agentForm">
+      <button type="button" class="modal-close" id="closeAgentModal" title="关闭">×</button>
+      <div class="eyebrow">NEW AGENT</div><h2>创建一个原灵</h2><p>给它一个起点，剩下的交给世界。</p>
+      <label>名字<input id="agentNameInput" required maxlength="12" placeholder="例如：岚"></label>
+      <label>生存倾向<select id="agentTraitInput"><option value="谨慎的采集者">谨慎的采集者</option><option value="勇敢的探索者">勇敢的探索者</option><option value="善于交涉的联络者">善于交涉的联络者</option><option value="执着的建造者">执着的建造者</option></select></label>
+      <label>初始记忆<textarea id="agentMemoryInput" rows="3" placeholder="它已经知道什么？"></textarea></label>
+      <button class="primary-button modal-submit" type="submit">放入世界</button>
+    </form>
+  </div>
+
+  <script src="app.js?v=reflection-source-fix-20261029"></script>
+</body>
+</html>
