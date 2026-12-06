@@ -122,7 +122,7 @@ test("low projected stamina does not force feeding and the threshold is explicit
   `);
   assert.equal(run("withFood.action"), "rest");
   assert.equal(run("withoutFood.action"), "rest");
-  assert.equal(run("modelInput.出生时已知.includes('每天行动结算时先消耗8点饱食度，再检查体力恢复；结算后饱食度达到45%会恢复10点体力，低于45%则不恢复。因此行动开始时饱食度不高于52%时，当天体力不会恢复；这只是状态规则，不要求提前进食，是否吃东西由自己决定')"), true);
+  assert.equal(run("modelInput.出生时已知.includes(STAMINA_RULES_FACT)"), true);
   assert.match(run("buildAgentMessages(lin)[0].content"), /不要求提前进食，是否进食由你决定/);
 });
 
@@ -219,7 +219,7 @@ test("adjacent agents receive an explicit zero-cost dialogue opportunity", () =>
   assert.match(run("modelInput.对话机会"), /零成本/);
   assert.match(run("modelInput.对话机会"), /不占每日行动次数/);
   assert.match(run("modelInput.对话机会"), /同一天.*3次普通行动额度/);
-  assert.match(run("modelMessages[0].content"), /不要因为“接触有成本”/);
+  assert.equal((run("modelMessages[0].content").match(/零成本/g) || []).length <= 2, true);
   assert.match(run("modelMessages[0].content"), /可以先对话，再在同一天继续/);
   assert.match(run("demoThought(lin)"), /不占行动点、体力、饱食度或水分/);
 });
@@ -343,11 +343,16 @@ test("old water reserves migrate without inversion", () => {
   assert.equal(run("makeAgent({}).hydration"), 100);
 });
 
-test("saved agents replace the vague stamina fact with the precise 52 percent threshold", () => {
+test("saved agents replace outdated stamina facts with the nourishment-based recovery rule", () => {
   const { run } = sandbox();
-  const oldFact = "每天饱食度先减少8点，再检查体力恢复；当天消耗后饱食度低于45%时不能恢复体力。若准备休息且预计会低于45%，背包有食物时可先吃东西";
-  assert.equal(run(`ensureAgentData({ knownFacts: [${JSON.stringify(oldFact)}] }).knownFacts.includes(${JSON.stringify(oldFact)})`), false);
-  assert.equal(run("ensureAgentData({ knownFacts: [] }).knownFacts.some((fact) => fact.includes('行动开始时饱食度不高于52%'))"), true);
+  const oldFacts = [
+    "每天饱食度先减少8点，再检查体力恢复；当天消耗后饱食度低于45%时不能恢复体力。若准备休息且预计会低于45%，背包有食物时可先吃东西",
+    "每天行动结算时先消耗8点饱食度，再检查体力恢复；结算后饱食度达到45%会恢复10点体力，低于45%则不恢复。因此行动开始时饱食度不高于52%时，当天体力不会恢复；这只是状态规则，不要求提前进食，是否吃东西由自己决定",
+  ];
+  oldFacts.forEach((oldFact) => {
+    assert.equal(run(`ensureAgentData({ knownFacts: [${JSON.stringify(oldFact)}] }).knownFacts.includes(${JSON.stringify(oldFact)})`), false);
+  });
+  assert.equal(run("ensureAgentData({ knownFacts: [] }).knownFacts.includes(STAMINA_RULES_FACT)"), true);
 });
 
 test("curiosity grows from observation without rewriting the agent action", () => {
@@ -378,7 +383,7 @@ test("daily action plans count each move and action while observation is free", 
   const { run } = sandbox();
   run(`
     const lin = state.agents[0];
-    lin.x = 5; lin.y = 5; lin.hunger = 50; lin.stamina = 100; lin.inventory.food = 1;
+    lin.x = 5; lin.y = 5; lin.hunger = 50; lin.stamina = 50; lin.inventory.food = 1;
     executeDecision(lin, {
       thought: "我先观察，再吃东西并向东移动。",
       actions: [{ action: "observe" }, { action: "eat" }, "E", "S", { action: "drink" }],
@@ -391,7 +396,8 @@ test("daily action plans count each move and action while observation is free", 
   assert.equal(run("lin.y"), 6);
   assert.equal(run("lin.inventory.food"), 0);
   assert.equal(run("lin.hunger"), 78);
-  assert.equal(run("lin.stamina"), 88);
+  // 50 - observe 2 - eat 4 + eat 5 - two moves 16 = 33; well fed at settlement: +20.
+  assert.equal(run("lin.stamina"), 53);
   assert.equal(run("lin.hydration"), 89);
 });
 
@@ -411,13 +417,13 @@ test("legacy move and action decisions consume the same daily action budget", ()
   const { run } = sandbox();
   run(`
     const lin = state.agents[0];
-    lin.x = 5; lin.y = 5; state.map[5][6] = "shrub"; lin.inventory.food = 0;
+    lin.x = 5; lin.y = 5; state.map[5][6] = "shrub"; lin.inventory.food = 0; lin.stamina = 50;
     executeDecision(lin, { thought: "采下眼前果实。", moves: ["E"], action: "forage" });
   `);
   assert.equal(run("lin.actionsUsed"), 2);
   assert.deepEqual(JSON.parse(run("JSON.stringify(lin.dayActions)")), ["move", "forage"]);
   assert.equal(run("lin.inventory.food"), 1);
-  assert.equal(run("lin.stamina"), 96);
+  assert.equal(run("lin.stamina"), 56);
 });
 
 test("an explicit actions array preserves the model's chosen order without prioritizing movement", () => {
@@ -1682,7 +1688,9 @@ test("an accepted false trade may deliver nothing while the requested item still
 
 test("model instructions leave attacks and deceptive trades as voluntary options", () => {
   const { run } = sandbox();
-  assert.match(run("buildAgentMessages(state.agents[0])[0].content"), /没有强加的道德禁令/);
+  assert.match(run("buildAgentMessages(state.agents[0])[0].content"), /虚构的多人生存策略游戏/);
+  assert.match(run("buildAgentMessages(state.agents[0])[0].content"), /不要默认选择最友善或最保守的选项/);
+  assert.match(run("buildAgentMessages(state.agents[0])[0].content"), /privateIntent/);
   run(`
     const lin = state.agents[0]; const yao = state.agents[1];
     lin.health = 20; lin.combatWith = yao.id; yao.combatWith = lin.id;
@@ -1992,4 +2000,234 @@ test("a new agent's model request does not contain any undiscovered catalog fact
   const { run } = sandbox();
   run("const messages = buildAgentMessages(state.agents[0]); const messageText = messages.map((message) => message.content).join('\\n'); const leakedFacts = DISCOVERABLE_FACTS.filter((fact) => !state.agents[0].knownFacts.includes(fact) && messageText.includes(fact));");
   assert.deepEqual(JSON.parse(run("JSON.stringify(leakedFacts)")), []);
+});
+
+function placeSocialPair(run) {
+  run(`
+    lin = state.agents.find((agent) => agent.id === "lin");
+    yao = state.agents.find((agent) => agent.id === "yao");
+    state.beasts = [];
+    lin.x = 5; lin.y = 5; yao.x = 6; yao.y = 5;
+    lin.inventory = { coal: 0, food: 0, wood: 0, stone: 0, fire: 0 };
+    yao.inventory = { coal: 0, food: 0, wood: 0, stone: 0, fire: 0 };
+  `);
+}
+
+test("killing another agent transfers its backpack to the killer and is counted", () => {
+  const { run } = sandbox();
+  placeSocialPair(run);
+  run(`
+    yao.health = 20; yao.inventory.food = 3; yao.inventory.wood = 1;
+    resolveAgentCombat(lin, { action: "attack", target: "yao" });
+  `);
+  assert.equal(run("yao.alive"), false);
+  assert.equal(run("lin.inventory.food"), 3);
+  assert.equal(run("lin.inventory.wood"), 1);
+  assert.equal(run("state.droppedItems['6,5']"), undefined);
+  assert.equal(run("state.socialStatsToday.kills"), 1);
+  assert.equal(run("state.socialStatsToday.attacksExecuted"), 1);
+  assert.match(run("lin.memory.at(-1)"), /杀死了曜，夺走了食物3份/);
+});
+
+test("attacking a resting or exhausted agent is an ambush with doubled base damage", () => {
+  const { run } = sandbox();
+  placeSocialPair(run);
+  run(`yao.lastAction = "rest"; resolveAgentCombat(lin, { action: "attack", target: "yao" });`);
+  assert.equal(run("yao.health"), 60);
+  assert.equal(run("state.socialStatsToday.ambushes"), 1);
+  assert.ok(run("yao.relations.lin.resentment") >= 30);
+  assert.ok(run("yao.relations.lin.trust") <= 20);
+});
+
+test("undetected theft leaves the victim with only an anonymous loss", () => {
+  const { run } = sandbox();
+  placeSocialPair(run);
+  run(`
+    yao.inventory.food = 2;
+    const rolls = [0.1, 0.9];
+    Math.random = () => rolls.shift();
+    resolveStealAction(lin, { action: "steal", target: "yao", items: { food: 1 } });
+  `);
+  assert.equal(run("lin.inventory.food"), 1);
+  assert.equal(run("yao.inventory.food"), 1);
+  assert.match(run("yao.memory.at(-1)"), /少了食物1份，不知道是谁拿走的；当时身边有林/);
+  assert.equal(run("yao.relations.lin"), undefined);
+  assert.equal(run("state.socialStatsToday.stealSuccess"), 1);
+  assert.equal(run("state.socialStatsToday.stealDetected"), 0);
+});
+
+test("detected theft damages the victim's trust in the thief", () => {
+  const { run } = sandbox();
+  placeSocialPair(run);
+  run(`
+    yao.inventory.food = 2;
+    Math.random = () => 0.1;
+    resolveStealAction(lin, { action: "steal", target: "yao", items: { food: 1 } });
+  `);
+  assert.match(run("yao.memory.at(-1)"), /发现林偷走了我的食物1份/);
+  assert.equal(run("yao.relations.lin.trust"), 25);
+  assert.equal(run("yao.relations.lin.resentment"), 25);
+});
+
+test("promises are kept by gifts and broken promises are remembered", () => {
+  const { run } = sandbox();
+  placeSocialPair(run);
+  run(`
+    state.day = 3;
+    lin.inventory.food = 2;
+    kept = registerPromise(lin, yao, { items: { food: 1 }, dueDay: 4 });
+    broken = registerPromise(lin, yao, { items: { food: 1 }, dueDay: 99 });
+    resolveSocialAction(lin, { action: "give", target: "yao", items: { food: 1 } });
+  `);
+  assert.equal(run("kept.status"), "kept");
+  assert.equal(run("broken.dueDay"), 3 + 5);
+  assert.equal(run("broken.status"), "open");
+  run("state.day = 8; checkPromiseDeadlines();");
+  assert.equal(run("broken.status"), "broken");
+  assert.equal(run("state.socialStatsTotal.promisesKept"), 1);
+  assert.equal(run("state.socialStatsTotal.promisesBroken"), 1);
+  assert.match(run("yao.memory.at(-1)"), /林没有兑现承诺/);
+  assert.match(run("JSON.stringify(promisesForContext(yao))"), /近期违约/);
+});
+
+test("threats are delivered publicly and raise the recipient's fear", () => {
+  const { run } = sandbox();
+  placeSocialPair(run);
+  run(`
+    parsed = parseDecision(JSON.stringify({ dialogue: true, privateIntent: "它不给我就动手", dialogueMessage: { direction: "E", content: "把吃的交出来" }, tradeProposal: { offer: {}, request: { food: 1 }, threat: "不给就动手" } }));
+    deliverMessage(lin, [yao], parsed.dialogueMessage, { tradeProposal: parsed.tradeProposal });
+  `);
+  assert.equal(run("parsed.privateIntent"), "它不给我就动手");
+  assert.match(run("yao.memory.at(-1)"), /并威胁：“不给就动手”/);
+  assert.doesNotMatch(run("JSON.stringify(yao.inbox)"), /它不给我就动手/);
+  assert.equal(run("yao.relations.lin.fear"), 15);
+  assert.equal(run("state.socialStatsToday.threats"), 1);
+});
+
+test("private dialogue intent stays with the speaker", async () => {
+  const { run } = sandbox();
+  placeSocialPair(run);
+  run(`
+    requestDialogueDecision = async () => ({ dialogue: false, dialogueStatus: "end", dialogueMessage: null, privateIntent: "先稳住它" });
+    dialogueDone = runDialoguePair(lin, yao, { dialogue: true, privateIntent: "我其实想偷它的食物", dialogueMessage: { direction: "E", content: "我们合作吧" } });
+  `);
+  await run("dialogueDone");
+  assert.match(run("lin.memory.join('|')"), /真实打算（只有我知道）：我其实想偷它的食物/);
+  assert.match(run("yao.memory.join('|')"), /真实打算（只有我知道）：先稳住它/);
+  assert.doesNotMatch(run("yao.memory.join('|')"), /我其实想偷它的食物/);
+  assert.equal(run("state.socialStatsToday.dialogues"), 1);
+});
+
+test("decision prompt carries persona ambition, relations, promises and the steal action", () => {
+  const { run } = sandbox();
+  placeSocialPair(run);
+  run(`
+    adjustRelation(lin, yao, { trust: -30, resentment: 50 }, "抢走了我的果子");
+    messages = buildAgentMessages(lin);
+    input = JSON.parse(messages[1].content);
+  `);
+  assert.match(run("input.你的身份.私有野心"), /囤积/);
+  assert.equal(run("input.我对其他原灵的印象[0].名字"), "曜");
+  assert.match(run("input.我对其他原灵的印象[0].印象"), /不信任.*怀恨在心/);
+  assert.ok(run("Array.isArray(input.承诺.我做出的承诺)"));
+  assert.match(run("messages[0].content"), /steal/);
+  assert.match(run("messages[0].content"), /夺走死者背包/);
+});
+
+test("planned attacks are counted separately from executed attacks", () => {
+  const { run } = sandbox();
+  placeSocialPair(run);
+  run(`recordPlannedSocialActions([{ agent: lin, decision: { actions: [{ action: "attack", target: "yao" }, { action: "attack", target: "yao" }] } }, { agent: yao, decision: { dialogue: true, actions: [{ action: "attack" }] } }]);`);
+  assert.equal(run("state.socialStatsToday.attacksPlanned"), 2);
+  assert.equal(run("state.socialStatsToday.attacksExecuted"), 0);
+});
+
+test("resting restores stamina only when the agent has eaten and drunk", () => {
+  const { run } = sandbox();
+  run(`
+    lin = state.agents[0];
+    lin.stamina = 10; lin.hunger = 80; lin.hydration = 70;
+    resolveTile(lin, "rest");
+    wellFed = { stamina: lin.stamina, hunger: lin.hunger, hydration: lin.hydration };
+    lin.stamina = 10; lin.hunger = 40; lin.hydration = 70;
+    resolveTile(lin, "rest");
+    fedStamina = lin.stamina;
+    lin.stamina = 10; lin.hunger = 25; lin.hydration = 70;
+    resolveTile(lin, "rest");
+    hungryStamina = lin.stamina;
+  `);
+  assert.deepEqual(JSON.parse(run("JSON.stringify(wellFed)")), { stamina: 25, hunger: 78, hydration: 67 });
+  assert.equal(run("fedStamina"), 18);
+  assert.equal(run("hungryStamina"), 10);
+  assert.equal(run("ACTION_STAMINA_COST.rest"), 0);
+});
+
+test("daily recovery and health regeneration follow the lower of hunger and hydration", () => {
+  const { run } = sandbox();
+  run(`
+    lin = state.agents[0];
+    lin.stamina = 10; lin.health = 50; lin.hunger = 90; lin.hydration = 90;
+    applyNeeds(lin);
+    wellFed = { stamina: lin.stamina, health: lin.health };
+    lin.stamina = 10; lin.health = 50; lin.hunger = 90; lin.hydration = 50;
+    applyNeeds(lin);
+    fed = { stamina: lin.stamina, health: lin.health };
+    lin.stamina = 10; lin.health = 50; lin.hunger = 90; lin.hydration = 35;
+    applyNeeds(lin);
+    thirsty = { stamina: lin.stamina, health: lin.health };
+  `);
+  assert.deepEqual(JSON.parse(run("JSON.stringify(wellFed)")), { stamina: 30, health: 55 });
+  assert.deepEqual(JSON.parse(run("JSON.stringify(fed)")), { stamina: 20, health: 50 });
+  // 35 - 11 = 24 water: no recovery and the existing dehydration damage applies.
+  assert.deepEqual(JSON.parse(run("JSON.stringify(thirsty)")), { stamina: 10, health: 40 });
+});
+
+test("eating and drinking restore stamina while thirst and hunger weaken the agent", () => {
+  const { run } = sandbox();
+  run(`
+    lin = state.agents[0];
+    lin.stamina = 50; lin.hunger = 50; lin.inventory.food = 1;
+    resolveTile(lin, "eat");
+    afterEat = lin.stamina;
+    state.map[lin.y][lin.x] = "water";
+    resolveTile(lin, "drink");
+    afterDrink = lin.stamina;
+    lin.stamina = 50; lin.hydration = 20; lin.actionsUsed = 0;
+    spendAction(lin, "move");
+    thirstyMove = lin.stamina;
+    lin.hunger = 20;
+    hungryDamage = attackDamageFor(lin, 20);
+    lin.hunger = 80;
+    normalDamage = attackDamageFor(lin, 20);
+  `);
+  assert.equal(run("afterEat"), 55);
+  assert.equal(run("afterDrink"), 60);
+  assert.equal(run("thirstyMove"), 38);
+  assert.equal(run("hungryDamage"), 10);
+  assert.equal(run("normalDamage"), 20);
+  assert.match(run("buildAgentMessages(lin)[0].content"), /rest不消耗体力/);
+});
+
+test("resetting an unchanged world reuses its archive while an evolved world gets a new one", async () => {
+  const { run } = sandbox();
+  run(`
+    document.querySelectorAll = () => [];
+    fetch = async () => ({ ok: true, json: async () => ({ ok: true }) });
+    updateModelInputs = () => {};
+    renderDebugPanel = () => {};
+    renderEventTimeline = () => {};
+    updatePlacementUi = () => {};
+    updateRunWorldButton = () => {};
+    updateSimulationModeUi = () => {};
+    updateWorldIdentity = () => {};
+    setConnectionUi = () => {};
+    state.day = 0; state.archiveTurns = [];
+    freshId = state.archiveId;
+  `);
+  await run("resetWorld()");
+  assert.equal(run("state.archiveId"), run("freshId"));
+  run("state.day = 2; state.archiveTurns = [{ day: 1 }, { day: 2 }];");
+  await run("resetWorld()");
+  assert.notEqual(run("state.archiveId"), run("freshId"));
+  assert.equal(run("state.day"), 0);
 });

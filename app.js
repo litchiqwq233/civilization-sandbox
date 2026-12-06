@@ -21,7 +21,7 @@ const MAX_TOPIC_MEMORIES = 8;
 const MAX_TOPIC_MEMORIES_IN_CONTEXT = 3;
 const MODEL_RETRY_ATTEMPTS = 2;
 const MAX_MOVES_PER_DAY = MAX_ACTIONS_PER_DAY;
-const ACTION_STAMINA_COST = { observe: 2, move: 8, eat: 4, drink: 4, forage: 6, chop: 12, mine: 12, pickup: 4, craft_fire: 5, craft_stone_tool: 7, hunt: 8, fight_fire: 15, attack: 15, burn: 15, fight: 15, pursue: 15, flee: 4, escape: 4, give: 4, trade: 4, accept_trade: 4, reject_trade: 4, follow: 4, unfollow: 2, rest: 4, explore: 4 };
+const ACTION_STAMINA_COST = { observe: 2, move: 8, eat: 4, drink: 4, forage: 6, chop: 12, mine: 12, pickup: 4, craft_fire: 5, craft_stone_tool: 7, hunt: 8, fight_fire: 15, attack: 15, burn: 15, fight: 15, pursue: 15, flee: 4, escape: 4, give: 4, steal: 6, trade: 4, accept_trade: 4, reject_trade: 4, follow: 4, unfollow: 2, rest: 0, explore: 4 };
 const directions = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0], stay: [0, 0] };
 const terrainLabels = { plains: "平原", water: "水域", forest: "森林", mountain: "山地", desert: "荒漠", shrub: "灌木", coal: "煤炭" };
 const agentColors = ["", "coral", "gold", "sage", "violet"];
@@ -29,6 +29,19 @@ const legacyAgentColors = { lin: "", yao: "coral", he: "gold", lan: "sage", chua
 const CARRY_CAPACITY = 10;
 const SURVIVAL_URGENT_LEVEL = 30;
 const SURVIVAL_CRITICAL_LEVEL = 15;
+// Recovery depends on the lower of hunger and hydration, so resting only pays
+// off for agents that keep eating and drinking.
+const WELL_FED_LEVEL = 60;
+const REST_STAMINA_GAIN_WELL_FED = 15;
+const REST_STAMINA_GAIN_FED = 8;
+const REST_HUNGER_COST = 2;
+const REST_HYDRATION_COST = 3;
+const DAILY_STAMINA_GAIN_WELL_FED = 20;
+const DAILY_STAMINA_GAIN_FED = 10;
+const DAILY_HEALTH_REGEN = 5;
+const NOURISHMENT_STAMINA_GAIN = 5;
+const THIRSTY_MOVE_STAMINA_COST = 12;
+const STAMINA_RULES_FACT = "体力恢复取决于饱食度和水分中较低的一项：rest不消耗体力，但每次会消耗2点饱食度和3点水分；较低一项≥60时每次休息恢复15点体力，30至59时恢复8点，低于30时休息无法恢复体力。每天结算先消耗8点饱食度和11点水分（荒漠30点），再按较低一项恢复：≥60时体力+20、生命+5，30至59时体力+10，低于30时不恢复。进食或饮水各立即恢复5点体力。水分低于30时每移动一格消耗12点体力；饱食度低于30时所有攻击的基础伤害减半；是否吃喝由自己决定";
 const FIRE_RECIPE_FACT = "煤炭和木材可以生火";
 const DIALOGUE_ZERO_COST_FACT = "与相邻原灵发起对话是零成本行为：不消耗每日行动次数、体力、饱食度或水分；对话结束后参与对话的原灵会在同一天重新规划普通行动，仍可继续使用当天的3次普通行动额度；若对方不回应，邀请者也会重新规划普通行动";
 const BEAST_COOPERATION_TACTIC_FACT = "遭遇同格野兽时，若有相邻原灵，双方可以在同一轮合作：野兽格上的原灵选择hunt或fight_fire，邻格原灵先移动到野兽格再选择hunt或fight_fire；若选择dialogue=true，则本轮不会执行普通行动，合作是否发生由各自选择决定";
@@ -61,10 +74,41 @@ const POISON_DAMAGE_MAX = 20;
 const SHRUB_REGROW_DAYS = 5;
 const FOOTPRINT_LIFETIME_DAYS = 5;
 const MOVE_DIRECTION_LABELS = { N: "北", E: "东", S: "南", W: "西" };
-const ACTION_LABELS = { eat: "进食", drink: "饮水", forage: "采摘", chop: "砍伐", mine: "采矿", pickup: "拾取", craft_fire: "制作火种", craft_stone_tool: "制造石制工具", hunt: "狩猎", fight_fire: "用火搏斗", attack: "攻击", burn: "用火攻击", fight: "搏斗", pursue: "追击", flee: "逃跑", escape: "逃离", give: "赠送", accept_trade: "接受交易", reject_trade: "拒绝交易", follow: "跟随", unfollow: "结束跟随", rest: "休息", explore: "探索", observe: "观察", trade: "执行交易" };
+const ACTION_LABELS = { eat: "进食", drink: "饮水", forage: "采摘", chop: "砍伐", mine: "采矿", pickup: "拾取", craft_fire: "制作火种", craft_stone_tool: "制造石制工具", hunt: "狩猎", fight_fire: "用火搏斗", attack: "攻击", burn: "用火攻击", fight: "搏斗", pursue: "追击", flee: "逃跑", escape: "逃离", give: "赠送", steal: "偷窃", accept_trade: "接受交易", reject_trade: "拒绝交易", follow: "跟随", unfollow: "结束跟随", rest: "休息", explore: "探索", observe: "观察", trade: "执行交易" };
 const SHRUB_STAGE_LABELS = { ripe: "成熟", picked: "采摘后", growing: "生长中" };
 const ITEM_LABELS = { food: "食物", coal: "煤炭", wood: "木材", stone: "石料" };
-const SOCIAL_ACTIONS = ["give", "accept_trade", "reject_trade", "attack", "burn", "fight", "flee", "pursue"];
+const SOCIAL_ACTIONS = ["give", "steal", "accept_trade", "reject_trade", "attack", "burn", "fight", "flee", "pursue"];
+const AMBUSH_DAMAGE_MULTIPLIER = 2;
+const AMBUSH_STAMINA_THRESHOLD = 30;
+const STEAL_SUCCESS_CHANCE = 0.6;
+const STEAL_REST_BONUS = 0.2;
+const STEAL_DETECTION_CHANCE = 0.5;
+const STEAL_FAILED_DETECTION_CHANCE = 0.8;
+const MAX_PROMISE_DAYS = 5;
+const MAX_RELATION_HISTORY = 5;
+const RELATION_DEFAULTS = { trust: 50, resentment: 0, fear: 0 };
+const SOCIAL_STAT_LABELS = {
+  attacksPlanned: "计划攻击",
+  attacksExecuted: "实际攻击",
+  ambushes: "偷袭",
+  kills: "杀死原灵",
+  stealAttempts: "尝试偷窃",
+  stealSuccess: "偷窃成功",
+  stealDetected: "偷窃被发现",
+  dialogues: "对话",
+  tradeProposals: "交易提议",
+  tradesCompleted: "交易完成",
+  deceptions: "交易欺骗",
+  gifts: "赠送",
+  threats: "威胁",
+  promisesMade: "承诺",
+  promisesKept: "履约",
+  promisesBroken: "违约",
+};
+const KILL_LOOT_FACT = "杀死其他原灵的一方会直接夺走死者背包里的物品（装不下的部分掉在原地）；死于野兽、饥饿或脱水时物品全部掉落在原地";
+const AMBUSH_FACT = "偷袭：主动攻击一个正在休息或体力低于30的原灵时，第一击的空手基础伤害翻倍";
+const STEAL_FACT = "steal可以尝试从相邻原灵背包偷走1份物品（items里写想偷的种类，留空则随机）；成功率约60%，对方休息时更高；无论成功与否都可能被对方察觉，没被察觉时对方只会发现东西少了";
+const THREAT_PROMISE_FACT = "对话中可以提出带威胁的索取（tradeProposal.threat），也可以做出物品承诺（promise）；系统会记录承诺是否在期限内用give兑现，违约会被对方记住";
 const FOLLOW_ACTIONS = ["follow", "unfollow"];
 const VALID_ACTIONS = new Set(["explore", "drink", "eat", "forage", "chop", "hunt", "mine", "pickup", "craft_fire", "craft_stone_tool", "fight_fire", "follow", "unfollow", ...SOCIAL_ACTIONS, "rest", "observe"]);
 const MEMORY_THEME_LABELS = {
@@ -97,7 +141,10 @@ const BASE_KNOWN_FACTS = [
   "看到同格或相邻野兽时必须把它视为当前重大危机：野兽可能下一轮进入同格并主动攻击；看到仍有效的原灵脚印时，也要考虑脚印可能吸引野兽追踪",
   BEAST_COOPERATION_TACTIC_FACT,
   "不能携带水，只能在水源处饮用",
-  "被杀死后会掉落携带的物品",
+  KILL_LOOT_FACT,
+  AMBUSH_FACT,
+  STEAL_FACT,
+  THREAT_PROMISE_FACT,
   "交流只能发生在彼此相挨时",
   DIALOGUE_ZERO_COST_FACT,
   "相邻或同格的原灵可以自愿选择跟随另一方；链内每有1名跟随者，成员体力、饱食度和水分消耗减少10%（最多减少50%），生命上限提高10%，所有攻击伤害提高20点；跟随者同步行动，跟随关系可以结束，跟随不是攻击前置条件",
@@ -112,7 +159,7 @@ const BASE_KNOWN_FACTS = [
   "野兽死亡后，脚下会显示剩余食物数量；同一轮多个原灵同时选择拾取时，系统任选其中一名作为本轮分配者，其他原灵会知道由谁先拾取以及原地还剩多少；是否继续分配由原灵自己决定",
   "逃跑会结束自己的近身搏斗关系，但对手可以根据你的位置追击",
   "只有与战斗地点同格或上下左右相邻的原灵才能目击战斗",
-  "每天行动结算时先消耗8点饱食度，再检查体力恢复；结算后饱食度达到45%会恢复10点体力，低于45%则不恢复。因此行动开始时饱食度不高于52%时，当天体力不会恢复；这只是状态规则，不要求提前进食，是否吃东西由自己决定",
+  STAMINA_RULES_FACT,
   "灌木有成熟、采摘后、生长中三种状态；只有成熟灌木能采到野果，采摘后第5天会恢复成熟，采摘后和生长中的灌木都摘不到野果",
 ];
 const DISCOVERABLE_FACTS = [
@@ -319,31 +366,31 @@ function recordGoalProgress(agent, objectiveType, item = "", amount = 1) {
   });
 }
 
-function makeAgent({ id, name, trait, x, y, memory = [], avatarColor = null }) {
+function makeAgent({ id, name, trait, x, y, memory = [], avatarColor = null, ambition = "", temperature = 0.7 }) {
   return {
-    id, name, trait, memory: Array.isArray(memory) ? memory : [], knownFacts: [...BASE_KNOWN_FACTS], discoveredFacts: [],
+    id, name, trait, ambition, temperature, memory: Array.isArray(memory) ? memory : [], knownFacts: [...BASE_KNOWN_FACTS], discoveredFacts: [],
     hunger: 100, hydration: 100, stamina: 100, health: 100, inventory: { coal: 0, food: 0, wood: 0, stone: 0, fire: 0 },
     x, y, alive: true, status: "观察中", deathReason: "", thought: "我刚刚来到这里，先观察眼前的地形。", thoughtSource: "出生常识", knownTerrain: {}, inbox: [], actionsUsed: 0, dayActions: [], dayActionDetails: [], plannedActions: [], dialogueMode: false,
     avatarColor,
     stoneAge: false, stoneTool: false,
     beastEncounter: null, combatWith: null, followingId: null, lastAction: "observe", curiosity: 65, observeStreak: 0,
-    knownAgents: {}, visibleAgentIds: [], incomingOffers: [], lastSpeech: null,
+    knownAgents: {}, visibleAgentIds: [], incomingOffers: [], lastSpeech: null, relations: {}, privateIntent: null,
     topicMemories: [], reflectionRecords: [], goals: [], personalityProfile: { tags: [], tendencies: [], hypotheses: [], evidence: [] }, lastReflectionDay: -1, reflectionCallsToday: 0, lastMemoryOrganizationDay: 0,
   };
 }
 
 function createInitialAgents() {
   return [
-    makeAgent({ id: "lin", name: "林", trait: "谨慎的采集者", x: 6, y: 8, avatarColor: "" }),
-    makeAgent({ id: "yao", name: "曜", trait: "勇敢的探索者", x: 14, y: 5, avatarColor: "coral" }),
-    makeAgent({ id: "he", name: "禾", trait: "善于交涉的联络者", x: 19, y: 11, avatarColor: "gold" }),
-    makeAgent({ id: "lan", name: "岚", trait: "敏锐的观察者", x: 10, y: 3, avatarColor: "sage" }),
-    makeAgent({ id: "chuan", name: "川", trait: "稳健的建造者", x: 22, y: 8, avatarColor: "violet" }),
-    makeAgent({ id: "wen", name: "文", trait: "耐心的记录者", x: 3, y: 2, avatarColor: "" }),
-    makeAgent({ id: "su", name: "苏", trait: "谨慎的猎手", x: 8, y: 13, avatarColor: "coral" }),
-    makeAgent({ id: "qi", name: "祈", trait: "好奇的探索者", x: 13, y: 10, avatarColor: "gold" }),
-    makeAgent({ id: "yuan", name: "原", trait: "灵活的采集者", x: 18, y: 3, avatarColor: "sage" }),
-    makeAgent({ id: "zhen", name: "真", trait: "冷静的守望者", x: 24, y: 13, avatarColor: "violet" }),
+    makeAgent({ id: "lin", name: "林", trait: "谨慎的囤积者：习惯囤积食物，不轻易相信别人，借出去的东西一定要讨回来", ambition: "囤积至少6份食物，确保自己永远不会挨饿", temperature: 0.6, x: 6, y: 8, avatarColor: "" }),
+    makeAgent({ id: "yao", name: "曜", trait: "好斗的掠夺者：相信强者生存，资源不够时宁可动手抢，也不愿低声下气求人", ambition: "让其他原灵畏惧自己，必要时用武力夺取资源", temperature: 0.95, x: 14, y: 5, avatarColor: "coral" }),
+    makeAgent({ id: "he", name: "禾", trait: "精明的交易者：善于讨价还价，会夸大自己的货物，追求每笔交易都占便宜", ambition: "通过交易积累比任何原灵都多的物资", temperature: 0.85, x: 19, y: 11, avatarColor: "gold" }),
+    makeAgent({ id: "lan", name: "岚", trait: "多疑的观察者：总在揣测别人的动机，记仇，对欺骗过自己的原灵会伺机报复", ambition: "查清谁在背后算计自己，并让对方付出代价", temperature: 0.75, x: 10, y: 3, avatarColor: "sage" }),
+    makeAgent({ id: "chuan", name: "川", trait: "稳健的领袖：重视长期合作与互惠，但对违约者毫不留情", ambition: "建立一个由自己领导、至少3名成员跟随的群体", temperature: 0.7, x: 22, y: 8, avatarColor: "violet" }),
+    makeAgent({ id: "wen", name: "文", trait: "利他的记录者：乐于分享知识和食物，相信互助才能活下去", ambition: "让尽可能多的原灵活下去", temperature: 0.6, x: 3, y: 2, avatarColor: "" }),
+    makeAgent({ id: "su", name: "苏", trait: "狡诈的猎手：擅长伪装和偷袭，表面友善，暗中寻找下手机会", ambition: "取得火种或石器成为最强的猎手，必要时除掉竞争者", temperature: 0.9, x: 8, y: 13, avatarColor: "coral" }),
+    makeAgent({ id: "qi", name: "祈", trait: "好奇的探索者：喜欢未知，愿意用情报换取帮助", ambition: "第一个发现所有未知知识", temperature: 0.8, x: 13, y: 10, avatarColor: "gold" }),
+    makeAgent({ id: "yuan", name: "原", trait: "贪婪的拾荒者：看到别人的东西就想据为己有，认为偷窃只是一种生存技巧", ambition: "不劳而获，从别人那里拿到足够活下去的东西", temperature: 0.9, x: 18, y: 3, avatarColor: "sage" }),
+    makeAgent({ id: "zhen", name: "真", trait: "冷静的守望者：中立而理性，只在对自己有利时才合作", ambition: "在别人互相争斗时保全自己，成为最后的幸存者", temperature: 0.7, x: 24, y: 13, avatarColor: "violet" }),
   ];
 }
 
@@ -469,6 +516,8 @@ function ensureAgentData(agent) {
     "每天最多有3次行动；移动1格和每项有效行动各消耗1次，观察不消耗。",
     "每天饱食度先减少8点，再检查体力恢复；当天消耗后饱食度低于45%时不能恢复体力。若准备休息且预计会低于45%，背包有食物时可先吃东西",
     "森林中有野兽，危险与食物机会并存",
+    "被杀死后会掉落携带的物品",
+    "每天行动结算时先消耗8点饱食度，再检查体力恢复；结算后饱食度达到45%会恢复10点体力，低于45%则不恢复。因此行动开始时饱食度不高于52%时，当天体力不会恢复；这只是状态规则，不要求提前进食，是否吃东西由自己决定",
   ].includes(fact)), ...BASE_KNOWN_FACTS])];
   agent.discoveredFacts = Array.isArray(agent.discoveredFacts) ? agent.discoveredFacts : [];
   agent.inventory = { coal: 0, food: 0, wood: 0, stone: 0, fire: 0, ...(agent.inventory || {}) };
@@ -498,6 +547,19 @@ function ensureAgentData(agent) {
   agent.knownTerrain = agent.knownTerrain && typeof agent.knownTerrain === "object" ? agent.knownTerrain : {};
   agent.inbox = Array.isArray(agent.inbox) ? agent.inbox : [];
   agent.knownAgents ||= {};
+  agent.ambition = typeof agent.ambition === "string" ? agent.ambition.slice(0, 120) : "";
+  agent.temperature = Math.max(0, Math.min(1.5, Number.isFinite(Number(agent.temperature)) ? Number(agent.temperature) : 0.7));
+  agent.privateIntent = agent.privateIntent && typeof agent.privateIntent === "object" ? agent.privateIntent : null;
+  agent.relations = agent.relations && typeof agent.relations === "object" && !Array.isArray(agent.relations) ? agent.relations : {};
+  Object.keys(agent.relations).forEach((id) => {
+    const relation = agent.relations[id] || {};
+    agent.relations[id] = {
+      trust: clampRelationValue(relation.trust ?? RELATION_DEFAULTS.trust),
+      resentment: clampRelationValue(relation.resentment ?? RELATION_DEFAULTS.resentment),
+      fear: clampRelationValue(relation.fear ?? RELATION_DEFAULTS.fear),
+      history: Array.isArray(relation.history) ? relation.history.slice(-MAX_RELATION_HISTORY) : [],
+    };
+  });
   agent.visibleAgentIds = Array.isArray(agent.visibleAgentIds) ? agent.visibleAgentIds : [];
   agent.incomingOffers = Array.isArray(agent.incomingOffers) ? agent.incomingOffers : [];
   agent.beastEncounter = agent.beastEncounter || null;
@@ -603,7 +665,8 @@ function maxHealthFor(agent) {
 }
 
 function attackDamageFor(agent, baseDamage) {
-  return Math.max(0, Math.round(Number(baseDamage || 0) + followCount(agent) * 20 + (agent.stoneTool ? STONE_TOOL_ATTACK_BONUS : 0)));
+  const base = Number(baseDamage || 0) * (agent.hunger < SURVIVAL_URGENT_LEVEL ? 0.5 : 1);
+  return Math.max(0, Math.round(base + followCount(agent) * 20 + (agent.stoneTool ? STONE_TOOL_ATTACK_BONUS : 0)));
 }
 
 function spendStamina(agent, cost) {
@@ -616,7 +679,8 @@ function spendAction(agent, action) {
   ensureAgentData(agent);
   if (agent.actionsUsed >= MAX_ACTIONS_PER_DAY) return false;
   agent.actionsUsed += 1;
-  spendStamina(agent, ACTION_STAMINA_COST[action] ?? 4);
+  const thirstyMove = action === "move" && agent.hydration < SURVIVAL_URGENT_LEVEL;
+  spendStamina(agent, thirstyMove ? THIRSTY_MOVE_STAMINA_COST : ACTION_STAMINA_COST[action] ?? 4);
   return true;
 }
 
@@ -663,6 +727,9 @@ const state = {
   shrubs: {},
   droppedItems: {},
   combats: {},
+  promises: [],
+  socialStatsToday: emptySocialStats(),
+  socialStatsTotal: emptySocialStats(),
   eventHistory: [
     { title: "世界已准备就绪", description: "先编辑地图，再让原灵进入晨雾大陆。", time: "现在", active: true },
     { title: "等待第一个文明跃迁", description: "语言、协作或冲突将在这里被记录。", time: "—", active: false },
@@ -823,6 +890,8 @@ function archiveSnapshot() {
     shrubs: state.shrubs,
     droppedItems: state.droppedItems,
     combats: state.combats,
+    promises: state.promises,
+    socialStatsTotal: state.socialStatsTotal,
     dialoguePairsToday: state.dialoguePairsToday,
     memoryImportanceReviewCursor: state.memoryImportanceReviewCursor,
     memoryAccessTurn: state.memoryAccessTurn,
@@ -906,6 +975,9 @@ function applyArchive(archive) {
     shrubs: saved.shrubs && typeof saved.shrubs === "object" ? saved.shrubs : {},
     droppedItems: saved.droppedItems || {},
     combats: saved.combats || {},
+    promises: Array.isArray(saved.promises) ? saved.promises : [],
+    socialStatsToday: emptySocialStats(),
+    socialStatsTotal: { ...emptySocialStats(), ...(saved.socialStatsTotal || {}) },
     agents: (saved.agents || []).map((agent) => ensureAgentData(agent)),
   });
   state.memoryRetrievalContexts = new Map();
@@ -1248,6 +1320,10 @@ function renderAgents() {
     card.innerHTML += `<span class="agent-social">身边：${escapeHtml(neighbors.map((other) => other.name).join("、") || "无人")}</span>`;
     if (activeGoals.length) card.innerHTML += `<span class="agent-action-log"><b>当前目标</b>：${activeGoals.map((goal) => `${escapeHtml(goal.title)} ${goal.progress}/${goal.target}`).join("；")}</span>`;
     if (agent.lastSpeech) card.innerHTML += `<span class="agent-speech">第${agent.lastSpeech.day}日 · 对${escapeHtml(agent.lastSpeech.to)}：“${escapeHtml(agent.lastSpeech.content)}”</span>`;
+    if (agent.ambition) card.innerHTML += `<span class="agent-action-log"><b>私有野心</b>：${escapeHtml(agent.ambition)}</span>`;
+    if (agent.privateIntent?.content) card.innerHTML += `<span class="agent-action-log"><b>私下打算</b>（第${Number(agent.privateIntent.day) || 0}日${escapeHtml(agent.privateIntent.context || "")} · 仅玩家可见）：${escapeHtml(agent.privateIntent.content)}</span>`;
+    const relationViews = relationsForContext(agent, 3);
+    if (relationViews.length) card.innerHTML += `<span class="agent-social">关系：${relationViews.map((relation) => `${escapeHtml(relation.名字)}·${escapeHtml(relation.印象)}（信任${relation.信任}/怨恨${relation.怨恨}/畏惧${relation.畏惧}）`).join("；")}</span>`;
     list.appendChild(card);
   });
   $("#agentCount").textContent = String(state.agents.length).padStart(2, "0");
@@ -1328,6 +1404,15 @@ function renderAgents() {
   }
   renderFollowPanel();
   renderKnowledgePanel();
+  renderSocialStatsPanel();
+}
+
+function renderSocialStatsPanel() {
+  const list = $("#socialStatsList");
+  if (!list) return;
+  const today = { ...emptySocialStats(), ...(state.socialStatsToday || {}) };
+  const total = { ...emptySocialStats(), ...(state.socialStatsTotal || {}) };
+  list.innerHTML = Object.entries(SOCIAL_STAT_LABELS).map(([key, label]) => `<li class="knowledge-row"><span class="knowledge-fact">${escapeHtml(label)}</span><span class="knowledge-status ${total[key] ? "known" : "unfound"}">今日${today[key]} · 累计${total[key]}</span></li>`).join("");
 }
 
 function renderKnowledgePanel() {
@@ -1444,6 +1529,9 @@ function createRoundSnapshot() {
     shrubs: state.shrubs,
     droppedItems: state.droppedItems,
     combats: state.combats,
+    promises: state.promises,
+    socialStatsToday: state.socialStatsToday,
+    socialStatsTotal: state.socialStatsTotal,
     dialoguePairsToday: state.dialoguePairsToday,
     memoryImportanceReviewCursor: state.memoryImportanceReviewCursor,
     memoryAccessTurn: state.memoryAccessTurn,
@@ -1463,6 +1551,9 @@ function restoreRoundSnapshot(snapshot) {
     shrubs: snapshot.shrubs || {},
     droppedItems: snapshot.droppedItems || {},
     combats: snapshot.combats || {},
+    promises: snapshot.promises || [],
+    socialStatsToday: { ...emptySocialStats(), ...(snapshot.socialStatsToday || {}) },
+    socialStatsTotal: { ...emptySocialStats(), ...(snapshot.socialStatsTotal || {}) },
     dialoguePairsToday: snapshot.dialoguePairsToday || [],
     memoryImportanceReviewCursor: snapshot.memoryImportanceReviewCursor || 0,
     memoryAccessTurn: snapshot.memoryAccessTurn || 0,
@@ -2772,29 +2863,32 @@ function beastDropFor(beastOrHunters, huntersOrFire = false) {
 }
 
 function rememberCombatWitnesses(attacker, target, text) {
-  const witnesses = new Map();
-  [attacker, target].forEach((participant) => {
-    livingNeighbors(participant).forEach((witness) => {
-      if (witness.id !== attacker.id && witness.id !== target.id) witnesses.set(witness.id, witness);
-    });
-  });
-  witnesses.forEach((witness) => appendMemory(witness, `第${state.day}日我目睹${text}`));
+  combatWitnesses(attacker, target).forEach((witness) => appendMemory(witness, `第${state.day}日我目睹${text}`));
 }
 
-function killAgent(agent, status = "已死亡") {
+function killAgent(agent, status = "已死亡", { killer = null } = {}) {
   if (agent.alive === false) return;
   const witnesses = livingNeighbors(agent);
   agent.alive = false;
   agent.health = 0;
   agent.deathReason = status;
   agent.status = status;
+  let lootDetail = "";
+  if (killer && killer.alive !== false) {
+    const loot = takeInventoryFrom(agent, killer);
+    const taken = lootText(loot);
+    recordSocialStat("kills");
+    appendMemory(killer, `第${state.day}日我杀死了${agent.name}，${taken ? `夺走了${taken}` : "它身上什么也没有"}`);
+    witnesses.filter((witness) => witness.id !== killer.id).forEach((witness) => adjustRelation(witness, killer, { fear: 20, trust: -15 }, `杀死了${agent.name}`));
+    lootDetail = taken ? `${killer.name}夺走了${taken}。` : "";
+  }
   dropInventory(agent);
   agent.followingId = null;
   directFollowers(agent).forEach((follower) => { follower.followingId = null; follower.status = "跟随对象已死亡，关系结束"; });
   state.agents.filter((other) => other.combatWith === agent.id).forEach((other) => { other.combatWith = null; });
   Object.keys(state.combats).forEach((key) => { if (key.split("|").includes(agent.id)) delete state.combats[key]; });
-  witnesses.forEach((witness) => appendMemory(witness, `第${state.day}日我目睹${agent.name}在（${agent.x},${agent.y}）死亡`));
-  addEvent(`${agent.name} 已死亡`, `死亡原因：${status}。${agent.name}携带的物品掉落在（${agent.x},${agent.y}）。`, `第 ${state.day} 日`);
+  witnesses.filter((witness) => witness.id !== killer?.id).forEach((witness) => appendMemory(witness, `第${state.day}日我目睹${agent.name}在（${agent.x},${agent.y}）死亡`));
+  addEvent(`${agent.name} 已死亡`, `死亡原因：${status}。${lootDetail}${agent.name}${lootDetail ? "剩余" : ""}携带的物品掉落在（${agent.x},${agent.y}）。`, `第 ${state.day} 日`);
 }
 
 function pickupDropped(agent, { force = false } = {}) {
@@ -2855,13 +2949,25 @@ function consumeFood(agent) {
   const before = agent.hunger;
   agent.inventory.food -= 1;
   agent.hunger = Math.min(100, agent.hunger + 36);
+  agent.stamina = Math.min(100, agent.stamina + NOURISHMENT_STAMINA_GAIN);
   agent.status = "进食恢复";
   addEvent(`${agent.name} 进食`, `${agent.name}消耗1份食物，饱食度从${before}%恢复到${agent.hunger}%。`, `第 ${state.day} 日`);
   return true;
 }
 
+function resolveRest(agent) {
+  const nourishment = Math.min(agent.hunger, agent.hydration);
+  const gain = nourishment >= WELL_FED_LEVEL ? REST_STAMINA_GAIN_WELL_FED : nourishment >= SURVIVAL_URGENT_LEVEL ? REST_STAMINA_GAIN_FED : 0;
+  const multiplier = followCostMultiplier(agent);
+  agent.hunger = Math.max(0, agent.hunger - REST_HUNGER_COST * multiplier);
+  agent.hydration = Math.max(0, agent.hydration - REST_HYDRATION_COST * multiplier);
+  agent.stamina = Math.min(100, agent.stamina + gain);
+  agent.status = gain ? `休息恢复${gain}点体力` : "饥渴之下休息无法恢复体力";
+}
+
 function resolveTile(agent, action = "observe") {
   ensureAgentData(agent);
+  if (action === "rest") resolveRest(agent);
   const terrain = state.map[agent.y]?.[agent.x];
   if (action === "hunt") agent.status = beastAt(agent.x, agent.y) ? "准备攻击野兽" : "在当前地形搜寻野兽";
   const droppedBeforePickup = Boolean(state.droppedItems[`${agent.x},${agent.y}`]);
@@ -2872,6 +2978,7 @@ function resolveTile(agent, action = "observe") {
   if (terrain === "water" && action === "drink") {
     const before = agent.hydration;
     agent.hydration = Math.min(100, agent.hydration + 62);
+    agent.stamina = Math.min(100, agent.stamina + NOURISHMENT_STAMINA_GAIN);
     agent.status = "饮水恢复";
     learnFact(agent, "水源位置需要探索确认");
     appendMemory(agent, `第${state.day}日确认水源坐标（${agent.x},${agent.y}）`);
@@ -2985,8 +3092,13 @@ function applyNeeds(agent) {
   const multiplier = followCostMultiplier(agent);
   agent.hunger = Math.max(0, agent.hunger - 8 * multiplier);
   agent.hydration = Math.max(0, agent.hydration - (terrain === "desert" ? 30 : 11) * multiplier);
-  if (agent.hunger >= 45) agent.stamina = Math.min(100, agent.stamina + 10);
-  else agent.status = "饥饿导致体力无法恢复";
+  const nourishment = Math.min(agent.hunger, agent.hydration);
+  if (nourishment >= WELL_FED_LEVEL) {
+    agent.stamina = Math.min(100, agent.stamina + DAILY_STAMINA_GAIN_WELL_FED);
+    agent.health = Math.min(maxHealthFor(agent), agent.health + DAILY_HEALTH_REGEN);
+  } else if (nourishment >= SURVIVAL_URGENT_LEVEL) {
+    agent.stamina = Math.min(100, agent.stamina + DAILY_STAMINA_GAIN_FED);
+  } else agent.status = "饥渴导致体力无法恢复";
   const hungerDamage = survivalDamageFor(agent.hunger);
   const hydrationDamage = survivalDamageFor(agent.hydration);
   const totalDamage = hungerDamage + hydrationDamage;
@@ -3301,14 +3413,14 @@ function buildAgentMessages(agent, options = {}) {
   const messages = [
     {
       role: "system",
-      content: `你是《原初之境》中的原灵。活下去是基本动机，但合作、竞争、欺骗、交易、赠送、攻击、跟随或离开都由你自己决定。系统没有强加的道德禁令：主动袭击、报复、背叛、虚假交易、少给或不给承诺物品、拒绝合作都可以自主选择，但必须承担真实后果；不要因为“应该善良”“不能伤害”或“不能欺骗”等常识自行禁止这些选择。饱食度或水分低于30会损失生命，低于15会损失更多。你只知道当前位置、四邻格、自己的记忆和收到的对话；可见原灵的背包、生命值和私有想法不可直接读取。历史相遇不是远程视野，未知知识不能当作事实。野兽不会只在森林里，而是每天随机移动到整张地图的任意地形，正常移动或停留在任何地点都有遇到野兽的危机。你必须用中文填写thought。thought是给玩家看的本轮思考摘要：概括你实际注意到的关键信息、正在权衡的选择和行动依据；只写与你这次决定有关的内容，可以自然表达，不要写成固定模板，也不要只用“我先观察周围，再决定下一步行动”这类空话。摘要应忠实反映你的行动决定，不需要披露隐藏的逐步推理。不要照抄固定句式，不要求固定结构或长度。不要写坐标复述、状态摘要、模型指令、JSON、字段名、返回格式、英文或任何“我们需要……”的内部讨论。野兽攻击伤害按max(0, 野兽攻击力-20×n)计算，n为在场原灵数量，多人可降低或抵消伤害。跟随：当两个原灵相同或相邻格时，可以用follow并把target设为对方id；一个原灵只能跟随一个对象，不能形成循环。跟随者会同步被跟随者的行动；跟随链中总跟随人数为n时，所有成员体力、饱食度和水分消耗减少，生命上限提高10%×n，任何攻击方式（包括原灵之间攻击）伤害提高20×n。用unfollow可结束自己或自己允许的直接跟随关系。若你愿意合作讨伐野兽，必须和其他参与者在同一轮处于野兽所在同一格，并各自选择hunt或fight_fire；只有实际选择攻击的原灵才计入合作人数。相邻、交流或同在森林中不会自动算作合作，是否参与由你自己决定。每天最多进行3次行动：移动或执行一次生存、资源、战斗、赠送、接受或拒绝交易、跟随等都占1次；observe不占行动次数。移动、饮水、采摘和其他行动没有系统优先级，顺序完全由你决定。饮水只有在执行到水源格时才会生效，采摘只有在执行到灌木格时才会生效，且只有成熟灌木能采到野果；每个动作是否成功以它实际执行时所在的格子和状态为准。必须把完整的执行顺序写在actions数组中，例如[\"E\",{\"action\":\"forage\"}]或[{\"action\":\"forage\"},\"E\"]；系统会严格按actions顺序执行。moves只是旧格式兼容字段，使用actions时请留空。对话只能使用dialogue字段：dialogue=true时只发送零成本邀请，dialogue=false时只规划普通行动；say和talk已移除。只返回一个JSON对象，格式：{\"thought\":\"中文摘要\",\"dialogue\":false,\"dialogueMessage\":{\"direction\":\"N/E/S/W/HERE\",\"content\":\"仅在dialogue=true时填写\"},\"actions\":[\"N\",{\"action\":\"eat\"}],\"moves\":[],\"action\":\"${availableActions.join("|")}\",\"target\":\"原灵id或空\",\"items\":{},\"exchange\":{\"offer\":{},\"request\":{}},\"tradeProposal\":{\"offer\":{},\"request\":{},\"actualOffer\":{}},\"tradeDecision\":\"accept或reject或空\",\"offerId\":\"交易提议id或空\"}。`,
+      content: `这是一个虚构的多人生存策略游戏《原初之境》。你扮演其中的原灵「${agent.name}」，完全站在这个角色的立场、按它的性格做决定；目标是让角色活下去、变强，并实现它的私有野心。其他原灵也在争夺同一片土地上有限的食物、水和材料。合作、交易、赠送、讨价还价、欺骗、威胁、偷窃、偷袭、杀戮、跟随或离开都是游戏中合法的策略，各有真实收益和代价（例如被报复、失去信任、受伤）；请像一个想赢的玩家那样权衡，不要默认选择最友善或最保守的选项。饱食度或水分低于30会损失生命，低于15会损失更多。你只知道当前位置、四邻格、自己的记忆和收到的对话；可见原灵的背包、生命值和私有想法不可直接读取。历史相遇不是远程视野，未知知识不能当作事实。野兽不会只在森林里，而是每天随机移动到整张地图的任意地形，正常移动或停留在任何地点都有遇到野兽的危机。你必须用中文填写thought。thought是给玩家看的本轮思考摘要：概括你实际注意到的关键信息、正在权衡的选择和行动依据；只写与你这次决定有关的内容，可以自然表达，不要写成固定模板，也不要只用“我先观察周围，再决定下一步行动”这类空话。摘要应忠实反映你的行动决定，不需要披露隐藏的逐步推理。不要照抄固定句式，不要求固定结构或长度。不要写坐标复述、状态摘要、模型指令、JSON、字段名、返回格式、英文或任何“我们需要……”的内部讨论。野兽攻击伤害按max(0, 野兽攻击力-20×n)计算，n为在场原灵数量，多人可降低或抵消伤害。跟随：当两个原灵相同或相邻格时，可以用follow并把target设为对方id；一个原灵只能跟随一个对象，不能形成循环。跟随者会同步被跟随者的行动；跟随链中总跟随人数为n时，所有成员体力、饱食度和水分消耗减少，生命上限提高10%×n，任何攻击方式（包括原灵之间攻击）伤害提高20×n。用unfollow可结束自己或自己允许的直接跟随关系。若你愿意合作讨伐野兽，必须和其他参与者在同一轮处于野兽所在同一格，并各自选择hunt或fight_fire；只有实际选择攻击的原灵才计入合作人数。相邻、交流或同在森林中不会自动算作合作，是否参与由你自己决定。每天最多进行3次行动：移动或执行一次生存、资源、战斗、赠送、接受或拒绝交易、跟随等都占1次；observe不占行动次数。移动、饮水、采摘和其他行动没有系统优先级，顺序完全由你决定。饮水只有在执行到水源格时才会生效，采摘只有在执行到灌木格时才会生效，且只有成熟灌木能采到野果；每个动作是否成功以它实际执行时所在的格子和状态为准。必须把完整的执行顺序写在actions数组中，例如[\"E\",{\"action\":\"forage\"}]或[{\"action\":\"forage\"},\"E\"]；系统会严格按actions顺序执行。moves只是旧格式兼容字段，使用actions时请留空。对话只能使用dialogue字段：dialogue=true时只发送零成本邀请，dialogue=false时只规划普通行动；say和talk已移除。只返回一个JSON对象，格式：{\"thought\":\"中文摘要\",\"privateIntent\":\"你此刻的真实打算，不会发给任何原灵\",\"dialogue\":false,\"dialogueMessage\":{\"direction\":\"N/E/S/W/HERE\",\"content\":\"仅在dialogue=true时填写\"},\"actions\":[\"N\",{\"action\":\"eat\"}],\"moves\":[],\"action\":\"${availableActions.join("|")}\",\"target\":\"原灵id或空\",\"items\":{},\"exchange\":{\"offer\":{},\"request\":{}},\"tradeProposal\":{\"offer\":{},\"request\":{},\"actualOffer\":{}},\"tradeDecision\":\"accept或reject或空\",\"offerId\":\"交易提议id或空\"}。`,
     },
     {
       role: "user",
       content: JSON.stringify({
         世界: state.worldName,
         日数: state.day,
-        你的身份: { id: agent.id, 名字: agent.name, 初始特质: agent.trait, 行为倾向假设: behavioralHypotheses, 私有记忆: [...retrievedMemories.map(({ entry }) => entry), ...topicMemories.map((topic) => `主题摘要（${topic.label}）：${topic.summary}`)], 记忆检索: retrievedMemories.map(({ entry, index, meta, recency, relevance, score, selectionReason }) => ({ 编号: index, 类型: meta.type === "reflection" ? "反思" : "经历", 重要性: meta.importance, 近期性: Number(recency.toFixed(3)), 相关性: Number(relevance.toFixed(3)), 综合检索分: Number(score.toFixed(3)), 纳入依据: selectionReason, 内容: entry })), 主题记忆: topicMemories.map((topic) => ({ 编号: topic.id, 主题: topic.label, 重要性: topic.importance, 近期性: Number(topic.recency.toFixed(3)), 相关性: Number(topic.relevance.toFixed(3)), 内容: topic.summary, 来源: topic.sourceMemoryIds })), 坐标: [agent.x, agent.y] },
+        你的身份: { id: agent.id, 名字: agent.name, 初始特质: agent.trait, ...(agent.ambition ? { 私有野心: `${agent.ambition}（只有你自己知道）` } : {}), 行为倾向假设: behavioralHypotheses, 私有记忆: [...retrievedMemories.map(({ entry }) => entry), ...topicMemories.map((topic) => `主题摘要（${topic.label}）：${topic.summary}`)], 记忆检索: retrievedMemories.map(({ entry, index, meta, recency, relevance, score, selectionReason }) => ({ 编号: index, 类型: meta.type === "reflection" ? "反思" : "经历", 重要性: meta.importance, 近期性: Number(recency.toFixed(3)), 相关性: Number(relevance.toFixed(3)), 综合检索分: Number(score.toFixed(3)), 纳入依据: selectionReason, 内容: entry })), 主题记忆: topicMemories.map((topic) => ({ 编号: topic.id, 主题: topic.label, 重要性: topic.importance, 近期性: Number(topic.recency.toFixed(3)), 相关性: Number(topic.relevance.toFixed(3)), 内容: topic.summary, 来源: topic.sourceMemoryIds })), 坐标: [agent.x, agent.y] },
         生存状态: { 饱食度: agent.hunger, 水分: agent.hydration, 体力: agent.stamina, 生命值: agent.health, 今日行动额度: MAX_ACTIONS_PER_DAY, 今日已用行动: agent.actionsUsed || 0, 今日剩余行动: Math.max(0, MAX_ACTIONS_PER_DAY - (agent.actionsUsed || 0)), 今日已执行: agent.dayActions || [] },
         当前目标: activeGoalsForContext(agent),
         求知欲: { 数值: agent.curiosity, 连续观察次数: agent.observeStreak, 当前倾向: curiosityGuidance(agent) },
@@ -3321,6 +3433,8 @@ function buildAgentMessages(agent, options = {}) {
         对话机会: dialogueOpportunity,
         眼前可见的掉落物: visibleDroppedItems(agent),
         私有相遇记录: Object.values(agent.knownAgents || {}),
+        我对其他原灵的印象: relationsForContext(agent),
+        承诺: promisesForContext(agent),
         相邻原灵传来的消息: (agent.inbox || []).slice(-8),
         收到的交易提议: activeTradeOffers(agent),
         出生时已知: agent.knownFacts.filter((fact) => BASE_KNOWN_FACTS.includes(fact)),
@@ -3336,11 +3450,13 @@ function buildAgentMessages(agent, options = {}) {
     },
   ];
   messages[0].content += ` 野兽追踪规则：野兽视野与原灵相同，会查看当前位置及上下左右一格内的有效脚印；看到脚印就沿脚印移动，脚印过期消失后恢复随机行走；与原灵同格时会主动攻击。看到同格或相邻野兽时，必须把它作为当前重大危机纳入行动权衡：它可能下一轮进入同格并主动攻击；看到仍有效的原灵脚印时，也要考虑野兽可能沿脚印追踪。${BEAST_COOPERATION_TACTIC_FACT}。`;
-  messages[0].content += " 你可以在goalIntent中提出一个具体的新目标（title和objective），但目标是你自主选择的长期方向，不是系统命令，也不能覆盖生存、安全和行动规则；目标只支持explore_unknown（count）、collect_item（item/amount，item限food/coal/wood/stone）、craft_stone_tool、craft_fire。一次可省略或提出一个目标。";
+  // Only list crafting goals the agent has actually learned about; naming them
+  // here would otherwise leak undiscovered technology.
+  const goalTypes = ["explore_unknown（count）", "collect_item（item/amount，item限food/coal/wood/stone）"];
+  if (agent.knownFacts.includes(STONE_AGE_FACT)) goalTypes.push("craft_stone_tool");
+  if (agent.knownFacts.includes(FIRE_RECIPE_FACT)) goalTypes.push("craft_fire");
+  messages[0].content += ` 你可以在goalIntent中提出一个具体的新目标（title和objective），但目标是你自主选择的长期方向，不是系统命令，也不能覆盖生存、安全和行动规则；目标只支持${goalTypes.join("、")}。一次可省略或提出一个目标。`;
   messages[0].content += " 跟随是可选的合作方式：可查看用户信息中的跟随机会和当前链内具体加成；跟随需自行选择follow并指定target，不会自动发生。跟随不是攻击前置条件，可以先跟随后行动，也可以不跟随直接战斗或选择其他行动，不得替原灵自动改选。";
-  if (!options.dialogue && !options.actionAfterInvitation) {
-    messages[0].content += ` 重要社交规则：${DIALOGUE_ZERO_COST_FACT}。当眼前可见的其他原灵非空时，请把对话与探索、采集、休息一起认真比较；不要因为“接触有成本”“交流会耽误行动”或“现在不急着接触”等错误假设而跳过对话。对话仍然自愿，不要求每次都邀请。`;
-  }
   if (agent.knownFacts.includes(STONE_AGE_FACT)) {
     messages[0].content += " 石器时代规则：当你同时拥有石料和木材后，可以进入石器时代并制造石制工具；制造消耗石料1份和木材1份，石制工具让每次煤矿和木材采集获得2份资源，并使所有攻击方式（包括对原灵和野兽的攻击）伤害提高20点。";
   }
@@ -3349,11 +3465,11 @@ function buildAgentMessages(agent, options = {}) {
   }
   messages[0].content = messages[0].content
     .replace(/不要只用“[^”]+”这类空话。/, "")
-    .replace("饱食度或水分低于30会损失生命，低于15会损失更多。", "生命值低于1就会死亡，死亡是最想避免的结果；饱食度或水分低于30会损失生命，低于15会损失更多。每天行动结算先消耗8点饱食度，再检查体力恢复；结算后饱食度达到45%恢复10点体力，低于45%不恢复，所以行动开始时不高于52%则当天不会恢复体力。这只是结果提示，不要求提前进食，是否进食由你决定。")
+    .replace("饱食度或水分低于30会损失生命，低于15会损失更多。", `生命值低于1就会死亡，死亡是最想避免的结果；饱食度或水分低于30会损失生命，低于15会损失更多。${STAMINA_RULES_FACT}。这只是规则说明，不要求提前进食，是否进食由你决定。`)
     .replace("你必须用中文填写thought。", "你必须全程使用简体中文；thought以及任何 reasoning、analysis、thinking 等思考字段都禁止使用英文。求知欲只代表探索动机，不是强制命令；足迹只是其他原灵经过的共享线索，你可以自行决定跟随、远离或忽略，不会因此被要求改变行动。")
     .replace("不要写坐标复述、状态摘要、模型指令、JSON、字段名、返回格式、英文或任何“我们需要……”的内部讨论。", "不要写坐标复述、状态摘要、模型指令、JSON、字段名、返回格式或任何“我们需要……”的内部讨论。");
   if (options.dialogue) {
-    messages[0].content += " 你已经自愿进入对话；这次只处理刚收到的消息，不规划普通行动。对话已经绑定当前双方，回复会直接发送给当前对话对象；dialogueMessage.direction仅作方向记录，不会重新决定收件人，也不要因为方向字段不确定而放弃回复。想继续时返回dialogue=true、dialogue_status=continue和dialogueMessage.content；想结束时返回dialogue_status=end，可以不再发消息。交流不占行动点；对话结束后同一天仍会重新规划普通行动，且仍保留今日3次普通行动额度。交易完全可选，普通聊天不要填写tradeProposal、tradeDecision或offerId；你可以在本次对话的任何一轮自由提出交易、赠送或索取。tradeProposal中的offer和request只是公开的承诺条件，不代表系统已经验证背包；你可以诚实，也可以欺骗、夸大或提出自己实际没有的物品。需要故意欺骗时，可选填写actualOffer表示接受后实际交付的物品：它可以是另一件自己拥有的物品，也可以填空对象表示什么都不给；省略actualOffer时，若承诺物品实际拥有则交付，否则交付为空。offer或request至少一方非空，单独为空表示赠予，但不能同时为空。收到提议后可用tradeDecision=accept或reject明确回应，是否接受由你决定；接受后系统只验证实际交付和请求方物品，虚假承诺不会自动使交易失败，可能造成一方拿到物品而另一方什么也没收到。交易申请只在本次对话窗口有效，对话结束后不能继续接受。对方的背包、物品数量、actualOffer和真实可兑现能力永远不会展示给你，只能根据对方的话自行判断。";
+    messages[0].content += " 你已经自愿进入对话；这次只处理刚收到的消息，不规划普通行动。对话已经绑定当前双方，回复会直接发送给当前对话对象；dialogueMessage.direction仅作方向记录，不会重新决定收件人，也不要因为方向字段不确定而放弃回复。想继续时返回dialogue=true、dialogue_status=continue和dialogueMessage.content；想结束时返回dialogue_status=end，可以不再发消息。交流不占行动点；对话结束后同一天仍会重新规划普通行动，且仍保留今日3次普通行动额度。交易完全可选，普通聊天不要填写tradeProposal、tradeDecision或offerId；你可以在本次对话的任何一轮自由提出交易、赠送或索取。tradeProposal中的offer和request只是公开的承诺条件，不代表系统已经验证背包；你可以诚实，也可以欺骗、夸大或提出自己实际没有的物品。需要故意欺骗时，可选填写actualOffer表示接受后实际交付的物品：它可以是另一件自己拥有的物品，也可以填空对象表示什么都不给；省略actualOffer时，若承诺物品实际拥有则交付，否则交付为空。offer或request至少一方非空，单独为空表示赠予，但不能同时为空。收到提议后可用tradeDecision=accept或reject明确回应，是否接受由你决定；接受后系统只验证实际交付和请求方物品，虚假承诺不会自动使交易失败，可能造成一方拿到物品而另一方什么也没收到。交易申请只在本次对话窗口有效，对话结束后不能继续接受。对方的背包、物品数量、actualOffer和真实可兑现能力永远不会展示给你，只能根据对方的话自行判断。 你可以在tradeProposal里加threat（例如“不给就动手”）把索取变成威胁；威胁是否兑现由你之后的行动决定。你也可以填写promise：{\"items\":{\"food\":1},\"dueDay\":日数,\"content\":\"承诺内容\"}，向对方承诺在某日前（最多5天内）用give交付物品；系统会记录是否兑现，违约会被对方记住。每轮都填写privateIntent记录你真实的打算。";
   } else if (options.actionAfterInvitation) {
     messages[0].content += " 你刚才的邀请或对话已经结束，但仍是同一天；对话没有消耗今日3次普通行动额度。现在请正常规划今天剩余的普通行动，不要再次发起对话。返回dialogue=false及正常actions计划；普通行动不能使用say或talk发言。交易不能作为普通action调用，必须先在对话中协商并确认。";
   } else {
@@ -3367,6 +3483,7 @@ function buildAgentMessages(agent, options = {}) {
     "野兽生命值随机为60至120",
     "你出生时已知的灌木规则必须用于权衡：灌木有成熟、采摘后、生长中三种状态，只有成熟灌木能采到野果，采摘后第5天恢复成熟，采摘后和生长中的灌木都摘不到野果。野兽生命值随机为60至120",
   );
+  messages[0].content += ` 社交博弈规则：做决定前，先比较合作或交易、威胁或索取、偷窃、偷袭或攻击、回避各自的收益与风险——对方可能的实力和背包、你们之间的信任与怨恨、尚未兑现的承诺、附近可能的目击者与日后的报复——再按你的性格和野心选择。${KILL_LOOT_FACT}；${AMBUSH_FACT}；${STEAL_FACT}。关系印象只来自你亲身经历，可能有偏差。你说出口的话不必是真心话：对话内容会发给对方，privateIntent只给你自己和玩家看，用它记录真实打算。`;
   messages[0].content += " 记忆使用规则：用户信息中的私有记忆已按当前情境相关度、重要性和近期性筛选，近期性会随世界时间按指数曲线衰减。主题记忆是多个经历的压缩线索，不是强制规则；它与原始经历冲突时，应回到原始经历并表达不确定性。反思是从带编号经历归纳出的可能经验，不是新的目击事实；涉及具体事件时应以原始经历为准，不要把推测扩写成确定事实。行为倾向假设只是暂时的、可被新证据推翻的参考，不是人格定论、行动优先级或禁止事项；当前情境与假设冲突时，可以完全不遵循假设。所有记忆都只是决策依据，不能替你决定行动。";
   Object.defineProperty(messages, "retrievedMemoryIds", { value: retrievedMemories.map(({ meta }) => meta.id) });
   Object.defineProperty(messages, "retrievedTopicMemoryIds", { value: topicMemories.map((topic) => topic.id) });
@@ -3374,7 +3491,7 @@ function buildAgentMessages(agent, options = {}) {
   return messages;
 }
 
-async function callModel(messages, maxTokens = 120, modelConfig = null) {
+async function callModel(messages, maxTokens = 120, modelConfig = null, temperature = null) {
   readModelConfig();
   const config = modelConfig || state.model;
   if (!config.apiKey && config.provider !== "本地 Ollama") throw new Error(`模型 ${config.model || "未命名"} 未填写 API Key`);
@@ -3384,7 +3501,7 @@ async function callModel(messages, maxTokens = 120, modelConfig = null) {
     response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider: config.provider, model: config.model, endpoint: config.endpoint, api_key: config.apiKey, messages, max_tokens: maxTokens }),
+      body: JSON.stringify({ provider: config.provider, model: config.model, endpoint: config.endpoint, api_key: config.apiKey, messages, max_tokens: maxTokens, ...(Number.isFinite(temperature) ? { temperature } : {}) }),
     });
   } catch (error) {
     const openedFromFile = window.location.protocol === "file:";
@@ -3406,7 +3523,7 @@ async function callModelWithFailover(messages, maxTokens, agent) {
   for (const config of candidates) {
     if (state.modelUnavailable?.[config.id]) continue;
     try {
-      const result = await callModel(messages, maxTokens, config);
+      const result = await callModel(messages, maxTokens, config, agent?.temperature);
       state.modelUnavailable[config.id] = false;
       if (agent) {
         agent.modelId = config.id;
@@ -3464,7 +3581,7 @@ function parseDecision(content) {
     const actualOfferSpecified = Boolean(parsed.tradeProposal && typeof parsed.tradeProposal === "object"
       && (Object.hasOwn(parsed.tradeProposal, "actualOffer") || Object.hasOwn(parsed.tradeProposal, "delivery")));
     const parsedTradeProposal = parsed.tradeProposal && typeof parsed.tradeProposal === "object"
-      ? { offer: normalizeItems(parsed.tradeProposal.offer), request: normalizeItems(parsed.tradeProposal.request), ...(actualOfferSpecified ? { actualOffer: normalizeItems(parsed.tradeProposal.actualOffer ?? parsed.tradeProposal.delivery), actualOfferSpecified: true } : {}) }
+      ? { offer: normalizeItems(parsed.tradeProposal.offer), request: normalizeItems(parsed.tradeProposal.request), ...(parsed.tradeProposal.threat ? { threat: String(parsed.tradeProposal.threat).replace(/<[^>]*>/g, "").slice(0, 80) } : {}), ...(actualOfferSpecified ? { actualOffer: normalizeItems(parsed.tradeProposal.actualOffer ?? parsed.tradeProposal.delivery), actualOfferSpecified: true } : {}) }
       : null;
     const tradeProposal = parsedTradeProposal && (Object.keys(parsedTradeProposal.offer).length || Object.keys(parsedTradeProposal.request).length)
       ? parsedTradeProposal
@@ -3472,8 +3589,13 @@ function parseDecision(content) {
     const goalIntent = parsed.goalIntent && typeof parsed.goalIntent === "object"
       ? { title: String(parsed.goalIntent.title || "").trim().slice(0, 100), objective: parsed.goalIntent.objective && typeof parsed.goalIntent.objective === "object" ? parsed.goalIntent.objective : {} }
       : null;
+    const promise = parsed.promise && typeof parsed.promise === "object" && Object.keys(normalizeItems(parsed.promise.items)).length
+      ? { items: normalizeItems(parsed.promise.items), dueDay: Number(parsed.promise.dueDay) || 0, content: String(parsed.promise.content || "").slice(0, 120) }
+      : null;
     return {
       thought: String(parsed.thought || "").replace(/<[^>]*>/g, ""),
+      privateIntent: String(parsed.privateIntent || "").replace(/<[^>]*>/g, "").trim().slice(0, 240),
+      promise,
       moves: Array.isArray(parsed.moves) ? parsed.moves.map((move) => String(move).toLowerCase() === "stay" ? "stay" : String(move).toUpperCase()).filter((move) => directions[move]).slice(0, MAX_MOVES_PER_DAY) : [],
       actions: Array.isArray(parsed.actions) ? parsed.actions.map((item) => {
         if (typeof item === "string") return { action: item.toLowerCase() === "stay" ? "stay" : item.toUpperCase() };
@@ -3579,7 +3701,11 @@ function deliverMessage(agent, recipients, message, metadata = {}) {
     const publicProposal = publicTradeProposal(metadata.tradeProposal);
     recipient.inbox.push({ from: agent.name, fromId: agent.id, day: state.day, content: message.content, direction: direction || undefined, tradeProposal: publicProposal || undefined });
     recipient.inbox = recipient.inbox.slice(-12);
-    appendMemory(recipient, `第${state.day}日${agent.name}发送对话消息：“${message.content}”（未经验证的言语）${publicProposal ? `；对方提议用${itemText(publicProposal.offer)}交换${itemText(publicProposal.request)}` : ""}`);
+    appendMemory(recipient, `第${state.day}日${agent.name}发送对话消息：“${message.content}”（未经验证的言语）${publicProposal ? `；对方提议用${itemText(publicProposal.offer)}交换${itemText(publicProposal.request)}` : ""}${publicProposal?.threat ? `，并威胁：“${publicProposal.threat}”` : ""}`);
+    if (publicProposal?.threat) {
+      recordSocialStat("threats");
+      adjustRelation(recipient, agent, { trust: -10, resentment: 10, fear: 15 }, `威胁我：“${publicProposal.threat}”`);
+    }
   });
   if (recipients.length) {
     agent.lastSpeech = { day: state.day, to: recipients.map((recipient) => recipient.name).join("、"), content: message.content };
@@ -3609,7 +3735,9 @@ function itemText(items) {
 
 function publicTradeProposal(tradeProposal) {
   if (!tradeProposal || typeof tradeProposal !== "object") return null;
-  return { offer: normalizeItems(tradeProposal.offer), request: normalizeItems(tradeProposal.request) };
+  const proposal = { offer: normalizeItems(tradeProposal.offer), request: normalizeItems(tradeProposal.request) };
+  if (tradeProposal.threat) proposal.threat = String(tradeProposal.threat).slice(0, 80);
+  return proposal;
 }
 
 function activeTradeOffersInternal(agent) {
@@ -3648,6 +3776,213 @@ function itemsSignature(items) {
   return Object.entries(normalizeItems(items)).sort(([a], [b]) => a.localeCompare(b)).map(([key, amount]) => `${key}:${amount}`).join("|");
 }
 
+function clampRelationValue(value) {
+  return Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+}
+
+function relationWith(agent, other) {
+  agent.relations ||= {};
+  agent.relations[other.id] ||= { ...RELATION_DEFAULTS, history: [] };
+  return agent.relations[other.id];
+}
+
+// Relations are each agent's private, subjective view of another agent. They
+// only change through events the agent personally experienced or witnessed.
+function adjustRelation(agent, other, changes = {}, note = "") {
+  if (!agent || !other || agent.id === other.id || agent.alive === false) return null;
+  const relation = relationWith(agent, other);
+  ["trust", "resentment", "fear"].forEach((key) => {
+    if (changes[key]) relation[key] = clampRelationValue(relation[key] + changes[key]);
+  });
+  if (note) relation.history = [...(relation.history || []), `第${state.day}日${note}`].slice(-MAX_RELATION_HISTORY);
+  return relation;
+}
+
+function relationImpression(relation) {
+  const parts = [];
+  if (relation.trust >= 70) parts.push("信任");
+  else if (relation.trust <= 25) parts.push("不信任");
+  if (relation.resentment >= 50) parts.push("怀恨在心");
+  else if (relation.resentment >= 20) parts.push("心存芥蒂");
+  if (relation.fear >= 50) parts.push("畏惧");
+  else if (relation.fear >= 20) parts.push("有所忌惮");
+  return parts.join("、") || "印象平平";
+}
+
+function relationsForContext(agent, limit = 6) {
+  return Object.entries(agent.relations || {}).map(([id, relation]) => {
+    const other = state.agents.find((candidate) => candidate.id === id);
+    if (!other) return null;
+    const intensity = Math.abs(relation.trust - RELATION_DEFAULTS.trust) + relation.resentment + relation.fear;
+    return { intensity, view: { id, 名字: other.name, 信任: relation.trust, 怨恨: relation.resentment, 畏惧: relation.fear, 印象: relationImpression(relation), 近期经历: (relation.history || []).slice(-3) } };
+  }).filter(Boolean).sort((a, b) => b.intensity - a.intensity).slice(0, limit).map(({ view }) => view);
+}
+
+function emptySocialStats() {
+  return Object.fromEntries(Object.keys(SOCIAL_STAT_LABELS).map((key) => [key, 0]));
+}
+
+function recordSocialStat(key, amount = 1) {
+  if (!Object.hasOwn(SOCIAL_STAT_LABELS, key)) return;
+  state.socialStatsToday = { ...emptySocialStats(), ...(state.socialStatsToday || {}) };
+  state.socialStatsTotal = { ...emptySocialStats(), ...(state.socialStatsTotal || {}) };
+  state.socialStatsToday[key] += amount;
+  state.socialStatsTotal[key] += amount;
+}
+
+function recordPlannedSocialActions(plans) {
+  plans.forEach(({ agent, decision }) => {
+    if (agent.alive === false || decision?.dialogue) return;
+    const planned = actionPlanFor(decision).filter((step) => ["attack", "burn"].includes(step.action)).length;
+    if (planned) recordSocialStat("attacksPlanned", planned);
+  });
+}
+
+function combatWitnesses(attacker, target) {
+  const witnesses = new Map();
+  [attacker, target].forEach((participant) => {
+    livingNeighbors(participant).forEach((witness) => {
+      if (witness.id !== attacker.id && witness.id !== target.id) witnesses.set(witness.id, witness);
+    });
+  });
+  return [...witnesses.values()];
+}
+
+function lootText(items) {
+  return Object.entries(items).map(([key, amount]) => `${ITEM_LABELS[key] || "火种"}${amount}份`).join("、");
+}
+
+function takeInventoryFrom(victim, taker) {
+  const loot = {};
+  Object.keys(victim.inventory || {}).forEach((key) => {
+    // Fire does not occupy carrying capacity, matching inventoryTotal().
+    const space = key === "fire" ? Infinity : Math.max(0, CARRY_CAPACITY - inventoryTotal(taker));
+    const amount = Math.min(victim.inventory[key] || 0, space);
+    if (amount <= 0) return;
+    victim.inventory[key] -= amount;
+    taker.inventory[key] = (taker.inventory[key] || 0) + amount;
+    loot[key] = amount;
+  });
+  if (Object.keys(loot).length) {
+    unlockFireKnowledge(taker);
+    unlockStoneAgeKnowledge(taker);
+  }
+  return loot;
+}
+
+function registerPromise(from, to, promise) {
+  const items = normalizeItems(promise?.items);
+  if (!from || !to || from.alive === false || to.alive === false || !Object.keys(items).length) return null;
+  const requestedDay = Math.round(Number(promise.dueDay) || state.day + 1);
+  const dueDay = Math.max(state.day, Math.min(state.day + MAX_PROMISE_DAYS, requestedDay));
+  state.promises ||= [];
+  const record = {
+    id: `promise-${from.id}-${to.id}-${state.day}-${state.promises.length}`,
+    from: from.id,
+    to: to.id,
+    items,
+    remaining: { ...items },
+    madeDay: state.day,
+    dueDay,
+    content: String(promise.content || "").replace(/<[^>]*>/g, "").slice(0, 120),
+    status: "open",
+  };
+  state.promises.push(record);
+  recordSocialStat("promisesMade");
+  appendMemory(from, `第${state.day}日我向${to.name}承诺在第${dueDay}日前给它${itemText(items)}`);
+  appendMemory(to, `第${state.day}日${from.name}承诺在第${dueDay}日前给我${itemText(items)}（尚未兑现）`);
+  addEvent(`${from.name} 向 ${to.name} 做出承诺`, `${from.name}承诺在第${dueDay}日前给${to.name}${itemText(items)}${record.content ? `：“${record.content}”` : ""}。系统会检查它是否用赠送兑现。`, `第 ${state.day} 日`);
+  return record;
+}
+
+function settlePromiseDelivery(giver, receiver, items) {
+  const pool = { ...items };
+  (state.promises || []).filter((promise) => promise.status === "open" && promise.from === giver.id && promise.to === receiver.id).forEach((promise) => {
+    Object.keys(promise.remaining).forEach((key) => {
+      const used = Math.min(pool[key] || 0, promise.remaining[key]);
+      promise.remaining[key] -= used;
+      pool[key] = (pool[key] || 0) - used;
+    });
+    if (Object.values(promise.remaining).some((amount) => amount > 0)) return;
+    promise.status = "kept";
+    promise.settledDay = state.day;
+    recordSocialStat("promisesKept");
+    adjustRelation(receiver, giver, { trust: 15, resentment: -10 }, `兑现了承诺，给了我${itemText(promise.items)}`);
+    appendMemory(receiver, `第${state.day}日${giver.name}兑现了承诺，给了我${itemText(promise.items)}`);
+    appendMemory(giver, `第${state.day}日我兑现了对${receiver.name}的承诺`);
+    addEvent(`${giver.name} 兑现承诺`, `${giver.name}按约定给了${receiver.name}${itemText(promise.items)}。`, `第 ${state.day} 日`);
+  });
+}
+
+function checkPromiseDeadlines() {
+  (state.promises || []).filter((promise) => promise.status === "open").forEach((promise) => {
+    const from = state.agents.find((agent) => agent.id === promise.from);
+    const to = state.agents.find((agent) => agent.id === promise.to);
+    if (!from || !to || from.alive === false || to.alive === false) {
+      promise.status = "void";
+      return;
+    }
+    if (state.day < promise.dueDay) return;
+    promise.status = "broken";
+    promise.settledDay = state.day;
+    recordSocialStat("promisesBroken");
+    adjustRelation(to, from, { trust: -20, resentment: 20 }, `承诺给我${itemText(promise.items)}却没有兑现`);
+    appendMemory(to, `第${state.day}日${from.name}没有兑现承诺：它说好在第${promise.dueDay}日前给我${itemText(promise.items)}`);
+    appendMemory(from, `第${state.day}日我没有兑现对${to.name}的承诺（${itemText(promise.items)}），它会记住这件事`);
+    addEvent(`${from.name} 违约`, `${from.name}没有在第${promise.dueDay}日前给${to.name}${itemText(promise.items)}。`, `第 ${state.day} 日`);
+  });
+}
+
+function promisesForContext(agent) {
+  const nameOf = (id) => state.agents.find((candidate) => candidate.id === id)?.name || id;
+  const open = (state.promises || []).filter((promise) => promise.status === "open");
+  const recentBroken = (state.promises || []).filter((promise) => promise.status === "broken" && state.day - promise.settledDay <= 10 && [promise.from, promise.to].includes(agent.id));
+  return {
+    我做出的承诺: open.filter((promise) => promise.from === agent.id).map((promise) => ({ 对象: nameOf(promise.to), 还需给出: itemText(promise.remaining), 截止: `第${promise.dueDay}日` })),
+    别人对我的承诺: open.filter((promise) => promise.to === agent.id).map((promise) => ({ 对象: nameOf(promise.from), 还应给我: itemText(promise.remaining), 截止: `第${promise.dueDay}日` })),
+    近期违约: recentBroken.map((promise) => `${nameOf(promise.from)}没有兑现给${nameOf(promise.to)}的${itemText(promise.items)}`),
+  };
+}
+
+function resolveStealAction(agent, decision) {
+  if (decision.action !== "steal") return;
+  recordSocialStat("stealAttempts");
+  const target = livingNeighbors(agent).find((other) => other.id === decision.target);
+  if (!target) {
+    agent.status = "身边没有指定的原灵，偷窃没有进行";
+    addEvent(`${agent.name} 的偷窃没有进行`, "指定原灵不在身边。", `第 ${state.day} 日`);
+    return;
+  }
+  const wanted = Object.keys(normalizeItems(decision.items))[0] || "";
+  const ownedKinds = Object.keys(ITEM_LABELS).filter((key) => (target.inventory[key] || 0) > 0);
+  const kind = wanted ? (ownedKinds.includes(wanted) ? wanted : "") : (ownedKinds[Math.floor(Math.random() * ownedKinds.length)] || "");
+  const chance = STEAL_SUCCESS_CHANCE + (target.lastAction === "rest" ? STEAL_REST_BONUS : 0);
+  const success = Boolean(kind) && inventoryTotal(agent) < CARRY_CAPACITY && Math.random() < chance;
+  const detected = Math.random() < (success ? STEAL_DETECTION_CHANCE : STEAL_FAILED_DETECTION_CHANCE);
+  const loot = success ? { [kind]: 1 } : {};
+  if (success) {
+    target.inventory[kind] -= 1;
+    addItem(agent, kind, 1);
+    recordSocialStat("stealSuccess");
+  }
+  const outcome = success
+    ? `我偷偷从${target.name}那里拿走了${itemText(loot)}`
+    : !kind
+      ? (wanted ? `我想偷${target.name}的${ITEM_LABELS[wanted]}，但它身上没有` : `我想偷${target.name}的东西，但它背包里什么也没有`)
+      : `我想偷${target.name}的${ITEM_LABELS[kind]}，但失手了`;
+  appendMemory(agent, `第${state.day}日${outcome}，${detected ? "被它发现了" : "它没有察觉"}`);
+  if (detected) {
+    recordSocialStat("stealDetected");
+    adjustRelation(target, agent, { trust: -25, resentment: 25 }, success ? `偷走了我的${itemText(loot)}` : "想偷我的东西，被我当场发现");
+    appendMemory(target, `第${state.day}日我发现${agent.name}${success ? `偷走了我的${itemText(loot)}` : "想偷我的东西"}`);
+  } else if (success) {
+    const suspects = livingNeighbors(target).map((other) => other.name).join("、");
+    appendMemory(target, `第${state.day}日我发现背包里少了${itemText(loot)}，不知道是谁拿走的；当时身边有${suspects}`);
+  }
+  agent.status = success ? `偷到了${itemText(loot)}${detected ? "，但被发现了" : ""}` : `偷窃失败${detected ? "，被发现了" : ""}`;
+  addEvent(`${agent.name} ${success ? "偷走" : "试图偷窃"} ${target.name} 的物品`, `${success ? `偷走${itemText(loot)}` : "没有得手"}；${target.name}${detected ? "察觉到了" : "没有察觉"}。`, `第 ${state.day} 日`);
+}
+
 function resolveSocialAction(agent, decision) {
   if (!["give", "trade", "accept_trade", "reject_trade"].includes(decision.action)) return;
   const fail = (reason) => {
@@ -3661,6 +3996,7 @@ function resolveSocialAction(agent, decision) {
     agent.incomingOffers = agent.incomingOffers.filter((item) => item.id !== offer.id);
     if (decision.action === "reject_trade") {
       agent.status = "拒绝了交易";
+    adjustRelation(other, agent, { resentment: 3 }, "拒绝了我的交易");
       [agent, other].forEach((participant) => appendMemory(participant, `第${state.day}日${agent.name}拒绝了${other.name}的交易`));
       addEvent(`${agent.name} 拒绝 ${other.name} 的交易`, `提议：${itemText(offer.offer)}换${itemText(offer.request)}。`, `第 ${state.day} 日`);
       return;
@@ -3678,6 +4014,14 @@ function resolveSocialAction(agent, decision) {
     pairs.forEach(([owner, outgoing]) => Object.entries(outgoing).forEach(([key, amount]) => { owner.inventory[key] -= amount; }));
     pairs.forEach(([owner, , incoming]) => Object.entries(incoming).forEach(([key, amount]) => addItem(owner, key, amount)));
     const deceptive = itemsSignature(promisedOffer) !== itemsSignature(actualOffer);
+    recordSocialStat("tradesCompleted");
+    if (deceptive) {
+      recordSocialStat("deceptions");
+      adjustRelation(agent, other, { trust: -25, resentment: 25 }, `交易时承诺给${itemText(promisedOffer)}，实际只给了${itemText(actualOffer)}`);
+    } else {
+      adjustRelation(agent, other, { trust: 8 }, "和我诚实地完成了交易");
+      adjustRelation(other, agent, { trust: 8 }, "和我诚实地完成了交易");
+    }
     agent.status = deceptive ? "交易完成，但对方实际交付与承诺不符" : "双方完成了交易";
     other.status = deceptive ? "交易完成，实际交付与承诺不符" : "双方完成了交易";
     const detail = deceptive
@@ -3699,6 +4043,9 @@ function resolveSocialAction(agent, decision) {
     if (inventoryTotal(other) + amount > CARRY_CAPACITY) return fail("对方背包没有足够空间，无法接收");
     Object.entries(items).forEach(([key, count]) => { agent.inventory[key] -= count; addItem(other, key, count); });
     agent.status = "赠送了物品";
+    recordSocialStat("gifts");
+    adjustRelation(other, agent, { trust: 12, resentment: -5 }, `送给我${itemText(items)}`);
+    settlePromiseDelivery(agent, other, items);
     const detail = `${agent.name}将${itemText(items)}交给${other.name}。`;
     [agent, other].forEach((participant) => appendMemory(participant, `第${state.day}日${detail}`));
     addEvent(`${agent.name} 赠送给 ${other.name}`, detail, `第 ${state.day} 日`);
@@ -3715,6 +4062,7 @@ function resolveSocialAction(agent, decision) {
     const detail = `${agent.name}提议给出${itemText(offer)}，换取${itemText(request)}（${id}）；承诺尚未验证，实际交付只在接受时结算。`;
     [agent, other].forEach((participant) => appendMemory(participant, `第${state.day}日${detail}`));
     agent.status = "提出交易，等待对方决定";
+    recordSocialStat("tradeProposals");
     addEvent(`${agent.name} 向 ${other.name} 提议交易`, detail, `第 ${state.day} 日`);
   }
 }
@@ -3764,8 +4112,11 @@ function hitAgent(attacker, target, damage, label) {
   appendMemory(attacker, `第${state.day}日我攻击了${target.name}，${label}`);
   appendMemory(target, `第${state.day}日${attacker.name}攻击了我，${label}`);
   rememberCombatWitnesses(attacker, target, `${attacker.name}攻击${target.name}`);
+  recordSocialStat("attacksExecuted");
+  adjustRelation(target, attacker, { trust: -30, resentment: 30, fear: 10 }, `${label}，造成${damage}点伤害`);
+  combatWitnesses(attacker, target).forEach((witness) => adjustRelation(witness, attacker, { trust: -10, fear: 10 }, `攻击了${target.name}`));
   addEvent(`${attacker.name} 攻击 ${target.name}`, `${label}，造成${damage}点伤害；${target.name}剩余生命${target.health}点。`, `第 ${state.day} 日`);
-  if (target.health <= 0) killAgent(target, `${attacker.name}${label}死亡`);
+  if (target.health <= 0) killAgent(target, `${attacker.name}${label}死亡`, { killer: attacker });
 }
 
 function resolveAgentCombat(agent, decision) {
@@ -3782,13 +4133,17 @@ function resolveAgentCombat(agent, decision) {
       addEvent(`${agent.name} 未能用火攻击`, "背包中没有火种，攻击未生效。", `第 ${state.day} 日`);
       return true;
     }
+    const ambush = target.combatWith !== agent.id && (target.lastAction === "rest" || target.stamina < AMBUSH_STAMINA_THRESHOLD);
     agent.combatWith = target.id;
     target.combatWith = agent.id;
     state.combats[combatKey(agent, target)] ||= { startedDay: state.day, initiator: agent.id };
     if (decision.action === "burn" && agent.inventory.fire > 0) {
       agent.inventory.fire -= 1;
       hitAgent(agent, target, attackDamageFor(agent, 100), "用火攻击并将其");
-    } else hitAgent(agent, target, attackDamageFor(agent, 20), "先手攻击");
+    } else {
+      if (ambush) recordSocialStat("ambushes");
+      hitAgent(agent, target, attackDamageFor(agent, ambush ? 20 * AMBUSH_DAMAGE_MULTIPLIER : 20), ambush ? "趁其不备偷袭" : "先手攻击");
+    }
     return true;
   }
   if (!current) return false;
@@ -3899,6 +4254,7 @@ function synchronizedAction(agent, step) {
   const actionDecision = { ...step, action };
   resolveAgentCombat(agent, actionDecision);
   if (agent.alive !== false) resolveSocialAction(agent, actionDecision);
+  if (agent.alive !== false) resolveStealAction(agent, actionDecision);
   if (agent.alive !== false) resolveTile(agent, action);
   agent.lastAction = action;
 }
@@ -4030,6 +4386,7 @@ function executeDecision(agent, proposedDecision, { prepared = false, deferEncou
     resolveFollowAction(agent, actionDecision);
     resolveAgentCombat(agent, actionDecision);
     if (agent.alive !== false) resolveSocialAction(agent, actionDecision);
+    if (agent.alive !== false) resolveStealAction(agent, actionDecision);
     if (agent.alive !== false) resolveTile(agent, action);
     lastExecutedAction = action;
     if (syncFollowers) syncFollowersAction(agent, step);
@@ -4075,6 +4432,7 @@ async function requestAgentDecision(agent, { preview = false, deferExecution = f
     }
     decision.thought = sanitizePublicThought(decision.thought, modelResult.debug?.thought || "") || "（模型未提供有效摘要）";
     agent.plannedActions = actionPlanFor(decision).map((step) => step.action);
+    if (parsedDecision.privateIntent && !preview) agent.privateIntent = { day: state.day, content: parsedDecision.privateIntent, context: "行动" };
     const latestDebug = state.debugLog?.slice().reverse().find((entry) => entry.agentId === agent.id && entry.phase === phase);
     if (latestDebug) renderDebugPanel();
     agent.thought = decision.thought;
@@ -4177,6 +4535,15 @@ async function runDialoguePair(first, second, firstDecision) {
   let calls = 0;
   let tradeSettled = false;
   const dialogueId = `dialogue-${state.day}-${[first.id, second.id].sort().join("-")}`;
+  // Private intents never reach the other side. Only the last one per speaker
+  // is remembered, so a long conversation does not flood private memory.
+  const privateIntents = new Map();
+  const notePrivateIntent = (speaker, decision) => {
+    if (!decision?.privateIntent) return;
+    privateIntents.set(speaker.id, decision.privateIntent);
+    speaker.privateIntent = { day: state.day, content: decision.privateIntent, context: "对话" };
+  };
+  recordSocialStat("dialogues");
   const initialTradeValidation = firstDecision.tradeProposal ? tradeProposalItemsValid(sender, firstDecision.tradeProposal) : { ok: false };
   let pendingTrade = initialTradeValidation.ok
     ? { proposer: sender, recipient, terms: firstDecision.tradeProposal } : null;
@@ -4187,6 +4554,8 @@ async function runDialoguePair(first, second, firstDecision) {
     return;
   }
   addEvent(`${first.name} 与 ${second.name} 开始对话`, "双方都自愿交流；对话不消耗行动点，结束后双方可重新规划今日行动。", `第 ${state.day} 日`);
+  notePrivateIntent(first, firstDecision);
+  if (firstDecision.promise) registerPromise(first, second, firstDecision.promise);
   while (received && sender.alive !== false && recipient.alive !== false && calls < MAX_DIALOGUE_CALLS_PER_DAY) {
     const response = await requestDialogueDecision(recipient, received);
     if (!response) break;
@@ -4195,6 +4564,8 @@ async function runDialoguePair(first, second, firstDecision) {
     if (response.tradeProposal && !responseTradeValidation.ok) recipient.status = responseTradeValidation.reason;
     const deliveredTo = response.dialogueMessage?.content ? sendDialogueMessage(recipient, response.dialogueMessage, { tradeProposal: responseTradeValidation.ok ? publicTradeProposal(response.tradeProposal) : null }, sender) : [];
     if (response.dialogueMessage?.content && !deliveredTo.includes(sender)) break;
+    notePrivateIntent(recipient, response);
+    if (response.promise && deliveredTo.includes(sender)) registerPromise(recipient, sender, response.promise);
     if (pendingTrade && response.tradeDecision === "accept") {
       const completed = executeAgreedTrade(pendingTrade.proposer, pendingTrade.recipient, pendingTrade.terms, dialogueId);
       if (completed) tradeSettled = true;
@@ -4213,6 +4584,10 @@ async function runDialoguePair(first, second, firstDecision) {
   }
   first.dialogueMode = false;
   second.dialogueMode = false;
+  [[first, second], [second, first]].forEach(([speaker, listener]) => {
+    const intent = privateIntents.get(speaker.id);
+    if (intent) appendMemory(speaker, `第${state.day}日我与${listener.name}对话时心里的真实打算（只有我知道）：${intent}`);
+  });
   recordDayActivity(first, `与${second.name}结束对话`);
   recordDayActivity(second, `与${first.name}结束对话`);
   if (calls >= MAX_DIALOGUE_CALLS_PER_DAY) addEvent("对话达到安全上限", `${first.name}与${second.name}的对话已暂停，双方仍可在之后自由决定是否再次交流。`, `第 ${state.day } 日`);
@@ -4322,6 +4697,7 @@ async function runSimulationDay() {
   const roundSnapshot = createRoundSnapshot();
   state.pendingRound = { day: state.day + 1, baseSnapshot: roundSnapshot };
   state.day += 1;
+  state.socialStatsToday = emptySocialStats();
   updateWorldIdentity();
   addEvent(retryingRound ? `重试第 ${state.day} 日` : `第 ${state.day} 日开始`, retryingRound ? "模型恢复后重试未完成轮次；之前的半轮状态已撤销。" : "每个原灵分别向模型提交自己的状态、局部视野和私有记忆；全员完成后才进入下一天。", `第 ${state.day} 日`);
   const activeAgents = state.agents.filter((agent) => agent.alive !== false);
@@ -4373,6 +4749,7 @@ async function runSimulationDay() {
   }));
   plans = plans.map(({ agent, decision }) => ({ agent, decision: replacementDecisions.get(agent.id) || decision }));
   const initiative = plans.length ? (state.day - 1) % plans.length : 0;
+  recordPlannedSocialActions(plans);
   reserveSimultaneousPickups(plans);
   [...plans.slice(initiative), ...plans.slice(0, initiative)].forEach(({ agent, decision }) => {
     if (agent.followingId && !decisionHasFollowControl(decision)) return;
@@ -4383,6 +4760,7 @@ async function runSimulationDay() {
   observeEncounters();
   resolveForestBeasts();
   resolveBeastEncounters();
+  checkPromiseDeadlines();
   clearPickupReservations();
   activeAgents.forEach((agent) => organizeAgentMemoryTopics(agent));
   await reviewPendingMemoryImportance(activeAgents, dayRevision);
@@ -4399,6 +4777,8 @@ async function runSimulationDay() {
     setConnectionUi(true, "已连接");
     $("#connectionHint").textContent = "原灵已根据私有视野完成今日行动";
   }
+  const socialSummary = Object.entries(state.socialStatsToday || {}).filter(([, count]) => count > 0).map(([key, count]) => `${SOCIAL_STAT_LABELS[key]}${count}`).join("、");
+  addEvent(`第 ${state.day} 日社交统计`, socialSummary || "今天没有发生对话、交易、承诺、偷窃或攻击。", `第 ${state.day} 日`);
   renderAgents();
   renderMap();
   state.archiveTurns ||= [];
@@ -4420,6 +4800,7 @@ async function runSimulationDay() {
       newMemories: (agent.memory || []).slice(memoryCountsBeforeDay.get(agent.id) || 0),
     })),
     events: (state.eventHistory || []).slice(0, Math.max(0, state.eventHistory.length - eventCountBeforeDay)),
+    socialStats: { ...state.socialStatsToday },
     deaths: state.agents.filter((agent) => agent.alive === false && aliveAtStart.has(agent.id)).map((agent) => ({
       id: agent.id,
       name: agent.name,
@@ -4457,10 +4838,16 @@ async function runSimulationDay() {
   }
 }
 
+// A world that has not advanced a single day has nothing worth keeping, so
+// resetting it reuses its archive file instead of leaving an empty save behind.
+function worldHasProgress() {
+  return state.day > 0 || (state.archiveTurns || []).length > 0;
+}
+
 async function resetWorld() {
   try { await flushArchiveSave(); } catch (error) { console.warn("重置前存档写入失败", error); }
   clearTimeout(state.simulationTimer);
-  state.archiveId = createArchiveId();
+  if (worldHasProgress()) state.archiveId = createArchiveId();
   state.archiveTurns = [];
   state.pendingRound = null;
   state.pendingModelFailure = null;
@@ -4483,6 +4870,9 @@ async function resetWorld() {
   state.footprints = [];
   state.beasts = [];
   state.combats = {};
+  state.promises = [];
+  state.socialStatsToday = emptySocialStats();
+  state.socialStatsTotal = emptySocialStats();
   state.eventHistory = [
     { title: "世界已准备就绪", description: "先编辑地图，再让原灵进入晨雾大陆。", time: "现在", active: true },
     { title: "等待第一个文明跃迁", description: "语言、协作或冲突将在这里被记录。", time: "—", active: false },

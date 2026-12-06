@@ -365,6 +365,11 @@ class OriginHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def end_headers(self):
+        # 原型频繁修改 app.js；禁止浏览器缓存，避免刷新后仍运行旧规则。
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def do_OPTIONS(self):
         if self.path in {"/api/chat", "/api/embeddings", "/api/archive/save"}:
             self.send_response(204)
@@ -411,6 +416,10 @@ class OriginHandler(SimpleHTTPRequestHandler):
             provider = str(body.get("provider", "OpenAI 兼容接口"))
             api_key = str(body.get("api_key", "")).strip().strip('"\'')
             is_embedding_request = route == "/api/embeddings"
+            try:
+                temperature = min(1.5, max(0.0, float(body.get("temperature", 0.7))))
+            except (TypeError, ValueError):
+                temperature = 0.7
             # 用户常会把完整的 "Bearer sk-..." 粘贴进输入框，这里统一清理前缀。
             if api_key.lower().startswith("bearer "):
                 api_key = api_key[7:].strip()
@@ -464,14 +473,14 @@ class OriginHandler(SimpleHTTPRequestHandler):
                     "messages": messages,
                     "stream": False,
                     "think": False,
-                    "options": {"num_predict": int(body.get("max_tokens", 8192))},
+                    "options": {"num_predict": int(body.get("max_tokens", 8192)), "temperature": temperature},
                 }
             else:
                 request_body = {
                     "model": model,
                     "messages": messages,
                     "stream": False,
-                    "temperature": 0.7,
+                    "temperature": temperature,
                     "max_tokens": int(body.get("max_tokens", 8192)),
                 }
             headers = {"Content-Type": "application/json"}
